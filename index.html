@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Canvas Game</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #10131c;
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game-canvas" aria-label="Game screen"></canvas>
+    <script>
+      "use strict";
+
+      const FIXED_DELTA = 1 / 60;
+      const MAX_FRAME_DELTA = 0.25;
+      const GAME_STATES = Object.freeze({
+        MENU: "MENU",
+        PLAYING: "PLAYING",
+        LEVEL_CLEAR: "LEVEL_CLEAR",
+        GAME_OVER: "GAME_OVER"
+      });
+
+      const gameState = {
+        states: GAME_STATES,
+        current: GAME_STATES.MENU
+      };
+      window.gameState = gameState;
+
+      const canvas = document.getElementById("game-canvas");
+      const context = canvas.getContext("2d");
+      let accumulator = 0;
+      let previousTime = 0;
+      let viewWidth = 0;
+      let viewHeight = 0;
+
+      function resizeCanvas() {
+        const pixelRatio = window.devicePixelRatio || 1;
+        const bounds = canvas.getBoundingClientRect();
+        viewWidth = bounds.width;
+        viewHeight = bounds.height;
+        canvas.width = Math.round(viewWidth * pixelRatio);
+        canvas.height = Math.round(viewHeight * pixelRatio);
+        context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      }
+
+      function update(deltaTime) {
+        // Add game simulation updates here; deltaTime is fixed at 1/60 second.
+        void deltaTime;
+      }
+
+      function render() {
+        context.clearRect(0, 0, viewWidth, viewHeight);
+        context.fillStyle = "#10131c";
+        context.fillRect(0, 0, viewWidth, viewHeight);
+
+        context.fillStyle = "#f4f6fb";
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+        context.font = "600 28px system-ui, sans-serif";
+        context.fillText(gameState.current.replace("_", " "), viewWidth / 2, viewHeight / 2);
+      }
+
+      function frame(timestamp) {
+        if (previousTime === 0) {
+          previousTime = timestamp;
+        }
+
+        const frameDelta = Math.min((timestamp - previousTime) / 1000, MAX_FRAME_DELTA);
+        previousTime = timestamp;
+        accumulator += frameDelta;
+
+        while (accumulator >= FIXED_DELTA) {
+          update(FIXED_DELTA);
+          accumulator -= FIXED_DELTA;
+        }
+
+        render();
+        window.requestAnimationFrame(frame);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) {
+          previousTime = 0;
+          accumulator = 0;
+        }
+      });
+
+      resizeCanvas();
+      window.requestAnimationFrame(frame);
+    </script>
+  </body>
+</html>
