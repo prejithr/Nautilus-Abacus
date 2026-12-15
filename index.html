@@ -66,6 +66,9 @@
           frictionManualControlEnabled: false,
           frictionHighSeconds: 30,
           frictionZeroSeconds: 10,
+          zeroFrictionLaunchSpeed: 0.8,
+          mediumFrictionAcceleration: 130,
+          mediumFrictionDamping: 36,
           depthHazardsEnabled: false,
           hazardInitialDelaySeconds: 0,
           hazardWarningSeconds: 6,
@@ -81,6 +84,9 @@
           frictionManualControlEnabled: false,
           frictionHighSeconds: 45,
           frictionZeroSeconds: 45,
+          zeroFrictionLaunchSpeed: 1,
+          mediumFrictionAcceleration: 150,
+          mediumFrictionDamping: 34,
           depthHazardsEnabled: false,
           hazardInitialDelaySeconds: 0,
           hazardWarningSeconds: 6,
@@ -96,9 +102,12 @@
           frictionManualControlEnabled: true,
           frictionHighSeconds: 30,
           frictionZeroSeconds: 30,
+          zeroFrictionLaunchSpeed: 1.15,
+          mediumFrictionAcceleration: 170,
+          mediumFrictionDamping: 32,
           depthHazardsEnabled: true,
           hazardInitialDelaySeconds: 8,
-          hazardWarningSeconds: 6,
+          hazardWarningSeconds: 5.5,
           hazardClosedSeconds: 3
         },
         {
@@ -111,6 +120,9 @@
           frictionManualControlEnabled: true,
           frictionHighSeconds: 15,
           frictionZeroSeconds: 15,
+          zeroFrictionLaunchSpeed: 1.4,
+          mediumFrictionAcceleration: 195,
+          mediumFrictionDamping: 30,
           depthHazardsEnabled: true,
           hazardInitialDelaySeconds: 6,
           hazardWarningSeconds: 4,
@@ -126,6 +138,9 @@
           frictionManualControlEnabled: true,
           frictionHighSeconds: 3,
           frictionZeroSeconds: 7,
+          zeroFrictionLaunchSpeed: 1.6,
+          mediumFrictionAcceleration: 220,
+          mediumFrictionDamping: 29,
           depthHazardsEnabled: true,
           hazardInitialDelaySeconds: 3,
           hazardWarningSeconds: 2,
@@ -558,7 +573,9 @@
                 }
 
                 const acceleration =
-                  (bead.targetPosition - bead.position) * 220 - bead.velocity * 29;
+                  (bead.targetPosition - bead.position) *
+                    levelConfig.mediumFrictionAcceleration -
+                  bead.velocity * levelConfig.mediumFrictionDamping;
                 bead.velocity += acceleration * deltaTime;
                 bead.position = Math.max(
                   0.06,
@@ -1670,7 +1687,9 @@
             bead.position = bead.targetPosition;
             bead.velocity = 0;
           } else if (chamber.friction === "ZERO" && wasActive !== bead.active) {
-            bead.velocity = bead.active ? -1.6 : 1.6;
+            bead.velocity = bead.active
+              ? -levelConfig.zeroFrictionLaunchSpeed
+              : levelConfig.zeroFrictionLaunchSpeed;
           }
         });
         if (counter.count !== previousCount) {
