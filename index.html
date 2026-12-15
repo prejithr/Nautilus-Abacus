@@ -26,13 +26,16 @@
     </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to select rooms. Space or Enter starts the 60-second ledger from the menu and toggles a room during play. Drag the friction bead to change friction or weighted abacus beads to adjust ballast. Zero-friction beads slide to a boundary or another bead; high-friction beads snap to slots."></canvas>
+    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to select rooms. Space or Enter starts the 60-second ledger from the menu and toggles a room during play. Drag the friction bead to change friction or weighted abacus beads to adjust ballast. Zero-friction beads slide to a boundary or another bead; high-friction beads snap to slots. During play, leave the amber depth warning before that chamber column closes."></canvas>
     <script>
       "use strict";
 
       const FIXED_DELTA = 1 / 60;
       const MAX_FRAME_DELTA = 0.25;
       const LEDGER_DURATION_SECONDS = 60;
+      const HAZARD_INITIAL_DELAY_SECONDS = 8;
+      const HAZARD_WARNING_SECONDS = 2;
+      const HAZARD_CLOSED_SECONDS = 2;
       const GAME_STATES = Object.freeze({
         MENU: "MENU",
         PLAYING: "PLAYING",
@@ -160,6 +163,16 @@
       }
 
       const ABACUS_MODEL = createAbacusModel();
+      const hazardState = {
+        elapsedSeconds: 0,
+        initialDelaySeconds: HAZARD_INITIAL_DELAY_SECONDS,
+        warningSeconds: HAZARD_WARNING_SECONDS,
+        closedSeconds: HAZARD_CLOSED_SECONDS,
+        phase: "IDLE",
+        phaseRemainingSeconds: 0,
+        column: -1,
+        direction: 1
+      };
       const ledgerState = {
         durationSeconds: LEDGER_DURATION_SECONDS,
         remainingSeconds: LEDGER_DURATION_SECONDS,
@@ -172,6 +185,8 @@
         chambers: CHAMBERS,
         abacus: ABACUS_MODEL,
         ledger: ledgerState,
+        hazard: hazardState,
+        gameOverReason: null,
         selectedChamber: 0
       };
       window.gameState = gameState;
@@ -277,6 +292,9 @@
         }
 
         updateLedger(deltaTime);
+        if (gameState.current === GAME_STATES.PLAYING) {
+          updateHazard(deltaTime);
+        }
       }
 
       function isLedgerSolved() {
@@ -286,9 +304,10 @@
         });
       }
 
-      function finishLedger(state) {
+      function finishLedger(state, reason) {
         ledgerState.locked = true;
         gameState.current = state;
+        gameState.gameOverReason = reason || null;
         for (const node of ABACUS_MODEL.nodes) {
           for (const rod of node.rods) {
             for (const counter of rod.beadCounters) {
@@ -306,7 +325,7 @@
 
         recalculateAbacusSums(ABACUS_MODEL);
         if (isLedgerSolved()) {
-          finishLedger(GAME_STATES.LEVEL_CLEAR);
+          finishLedger(GAME_STATES.LEVEL_CLEAR, "ledger_solved");
           return;
         }
 
@@ -315,7 +334,43 @@
           ledgerState.remainingSeconds - deltaTime
         );
         if (ledgerState.remainingSeconds === 0) {
-          finishLedger(GAME_STATES.GAME_OVER);
+          finishLedger(GAME_STATES.GAME_OVER, "ledger_expired");
+        }
+      }
+
+      function updateHazard(deltaTime) {
+        if (gameState.current !== GAME_STATES.PLAYING || ledgerState.locked) return;
+
+        hazardState.elapsedSeconds += deltaTime;
+        const timeSinceStart = hazardState.elapsedSeconds - hazardState.initialDelaySeconds;
+        if (timeSinceStart < 0) {
+          hazardState.phase = "IDLE";
+          hazardState.column = -1;
+          hazardState.phaseRemainingSeconds = 0;
+          return;
+        }
+
+        const columns = getGridLayout().columns;
+        const stepDuration = hazardState.warningSeconds + hazardState.closedSeconds;
+        const sweepSteps = Math.max(1, 2 * (columns - 1));
+        const sweepDuration = sweepSteps * stepDuration;
+        const sweepTime = timeSinceStart % sweepDuration;
+        const step = Math.floor(sweepTime / stepDuration);
+        const stepTime = sweepTime % stepDuration;
+
+        hazardState.direction = step < columns - 1 ? 1 : -1;
+        hazardState.column = step < columns ? step : sweepSteps - step;
+        if (stepTime < hazardState.warningSeconds) {
+          hazardState.phase = "WARNING";
+          hazardState.phaseRemainingSeconds = hazardState.warningSeconds - stepTime;
+        } else {
+          hazardState.phase = "CRUSHING";
+          hazardState.phaseRemainingSeconds = stepDuration - stepTime;
+        }
+
+        if (hazardState.phase === "CRUSHING" &&
+            gameState.selectedChamber % columns === hazardState.column) {
+          finishLedger(GAME_STATES.GAME_OVER, "crushed");
         }
       }
 
@@ -403,7 +458,11 @@
           return "READY  " + formatLedgerTime(ledgerState.remainingSeconds) + "  ·  SPACE TO START";
         }
         if (gameState.current === GAME_STATES.LEVEL_CLEAR) return "LEDGER LOCKED  ·  CLEAR";
-        if (gameState.current === GAME_STATES.GAME_OVER) return "LEDGER LOCKED  ·  EXPIRED";
+        if (gameState.current === GAME_STATES.GAME_OVER) {
+          return gameState.gameOverReason === "crushed"
+            ? "CRUSHED  ·  LEDGER LOCKED"
+            : "LEDGER LOCKED  ·  EXPIRED";
+        }
         return "LEDGER  " + formatLedgerTime(ledgerState.remainingSeconds);
       }
 
@@ -479,8 +538,8 @@
         );
         context.fillText(
           viewWidth < 520
-            ? "DRAG BEADS  ·  ZERO GLIDES  ·  HIGH SNAPS"
-            : "ZERO-FRICTION BEADS GLIDE; HIGH-FRICTION BEADS SNAP TO SLOTS.",
+            ? "ZERO GLIDES  ·  HIGH SNAPS  ·  EXIT AMBER WARNING"
+            : "ZERO GLIDES; HIGH SNAPS. LEAVE THE AMBER DEPTH WARNING BEFORE IT CLOSES.",
           28,
           viewHeight - 13
         );
@@ -585,6 +644,63 @@
         }
 
         drawAbacusRods(ABACUS_MODEL.nodes[index], x, y, width, height, chamber.active);
+        drawHazardOverlay(index, x, y, width, height);
+      }
+
+      function getChamberHazardPhase(index) {
+        if (gameState.current !== GAME_STATES.PLAYING || hazardState.column < 0) return null;
+        if (index % getGridLayout().columns !== hazardState.column) return null;
+        return hazardState.phase === "WARNING" || hazardState.phase === "CRUSHING"
+          ? hazardState.phase
+          : null;
+      }
+
+      function isChamberClosed(index) {
+        return getChamberHazardPhase(index) === "CRUSHING";
+      }
+
+      function drawHazardOverlay(index, x, y, width, height) {
+        const phase = getChamberHazardPhase(index);
+        if (!phase) return;
+
+        const warning = phase === "WARNING";
+        context.save();
+        context.beginPath();
+        context.roundRect(x, y, width, height, 8);
+        context.clip();
+        context.fillStyle = warning
+          ? "rgba(255, 171, 75, 0.11)"
+          : "rgba(174, 48, 57, 0.52)";
+        context.fillRect(x, y, width, height);
+
+        if (!warning) {
+          context.strokeStyle = "rgba(255, 126, 111, 0.25)";
+          context.lineWidth = 5;
+          for (let stripeX = x - height; stripeX < x + width; stripeX += 16) {
+            context.beginPath();
+            context.moveTo(stripeX, y + height);
+            context.lineTo(stripeX + height, y);
+            context.stroke();
+          }
+        }
+        context.restore();
+
+        context.strokeStyle = warning ? "#ffc16b" : "#ff746e";
+        context.lineWidth = 2;
+        context.beginPath();
+        context.roundRect(x, y, width, height, 8);
+        context.stroke();
+
+        context.fillStyle = warning ? "#ffd28c" : "#ffe1dc";
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+        context.font = viewWidth < 520
+          ? "700 7px system-ui, sans-serif"
+          : "700 8px system-ui, sans-serif";
+        const label = warning
+          ? "DEPTH FRONT  " + hazardState.phaseRemainingSeconds.toFixed(1) + "s"
+          : "ROUTE CLOSED";
+        context.fillText(label, x + width / 2, y + height / 2, width - 12);
       }
 
       function drawAbacusRods(node, roomX, roomY, roomWidth, roomHeight, roomActive) {
@@ -739,10 +855,13 @@
 
         nextColumn = Math.max(0, Math.min(layout.columns - 1, nextColumn));
         nextRow = Math.max(0, Math.min(layout.rows - 1, nextRow));
-        gameState.selectedChamber = Math.min(
+        const nextChamber = Math.min(
           CHAMBERS.length - 1,
           nextRow * layout.columns + nextColumn
         );
+        if (!isChamberClosed(nextChamber)) {
+          gameState.selectedChamber = nextChamber;
+        }
       }
 
       function handleKeyDown(event) {
@@ -758,6 +877,13 @@
           event.preventDefault();
           if (gameState.current === GAME_STATES.MENU) {
             ledgerState.remainingSeconds = ledgerState.durationSeconds;
+            ledgerState.locked = false;
+            hazardState.elapsedSeconds = 0;
+            hazardState.phase = "IDLE";
+            hazardState.phaseRemainingSeconds = 0;
+            hazardState.column = -1;
+            hazardState.direction = 1;
+            gameState.gameOverReason = null;
             gameState.current = GAME_STATES.PLAYING;
           } else if (gameState.current === GAME_STATES.PLAYING) {
             const chamber = CHAMBERS[gameState.selectedChamber];
@@ -775,7 +901,7 @@
         if (ledgerState.locked) return;
         const point = getCanvasPosition(event);
         const room = selectChamberAt(point.x, point.y);
-        if (!room) return;
+        if (!room || isChamberClosed(room.index)) return;
 
         gameState.selectedChamber = room.index;
         const beadY = room.y + 49;
@@ -810,6 +936,7 @@
         if (event.pointerId !== activePointerId) return;
         const point = getCanvasPosition(event);
         if (draggedAbacusCounter) {
+          if (isChamberClosed(draggedAbacusCounter.chamberIndex)) return;
           setBeadCounterCount(
             draggedAbacusCounter.counter,
             point.x,
@@ -819,6 +946,7 @@
           return;
         }
         if (draggedChamber < 0) return;
+        if (isChamberClosed(draggedChamber)) return;
         const room = selectChamberAt(point.x, point.y);
         if (room && room.index === draggedChamber) {
           setChamberFriction(room.index, point.x, room.x, room.width);
