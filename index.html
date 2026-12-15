@@ -26,22 +26,12 @@
     </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="Level 5, Abyssal Mastery. Use arrow keys or WASD to move between four chambers, or click and drag the rig. Space or Enter starts the 60-second ledger and toggles a chamber during play. Drag weighted abacus beads to match each place-value target. Friction alternates between high for 3 seconds and zero for 7 seconds. Two opposing crushing depth fronts sweep the chambers after a 3-second grace period, with 2-second warnings and closures."></canvas>
+    <canvas id="game-canvas" aria-label="Level 1, Vent Apprentice. Press Space or Enter to start."></canvas>
     <script>
       "use strict";
 
       const FIXED_DELTA = 1 / 60;
       const MAX_FRAME_DELTA = 0.25;
-      const LEDGER_DURATION_SECONDS = 60;
-      const DEPTH_HAZARDS_ENABLED = true;
-      const FRICTION_MANUAL_CONTROL_ENABLED = true;
-      const FRICTION_HIGH_SECONDS = 3;
-      const FRICTION_ZERO_SECONDS = 7;
-      const FRICTION_CYCLE_SECONDS = FRICTION_HIGH_SECONDS + FRICTION_ZERO_SECONDS;
-      const FRICTION_WARNING_SECONDS = 1.5;
-      const HAZARD_INITIAL_DELAY_SECONDS = 3;
-      const HAZARD_WARNING_SECONDS = 2;
-      const HAZARD_CLOSED_SECONDS = 2;
       const GAME_STATES = Object.freeze({
         MENU: "MENU",
         PLAYING: "PLAYING",
@@ -53,19 +43,115 @@
         MEDIUM: { label: "MED", color: "#f2c56b", level: 2 },
         HIGH: { label: "HIGH", color: "#ff806f", level: 3 }
       });
-      const CHAMBERS = [
+      const CHAMBER_TEMPLATES = [
         { name: "NORTH SHELF", friction: "HIGH", vent: true, active: true },
         { name: "BLACK SMOKER", friction: "HIGH", vent: false, active: true },
         { name: "CENTRAL RIFT", friction: "HIGH", vent: false, active: true },
         { name: "VENT FIELD", friction: "HIGH", vent: true, active: true }
       ];
       const ABACUS_COLUMNS = Object.freeze([
-        { id: "ones", label: "ONES", placeValue: 1, targetSum: 15 },
-        { id: "tens", label: "TENS", placeValue: 10, targetSum: 150 },
-        { id: "hundreds", label: "HUNDREDS", placeValue: 100, targetSum: 1500 },
-        { id: "thousands", label: "THOUSANDS", placeValue: 1000, targetSum: 15000 }
+        { id: "ones", label: "ONES", placeValue: 1 },
+        { id: "tens", label: "TENS", placeValue: 10 },
+        { id: "hundreds", label: "HUNDREDS", placeValue: 100 },
+        { id: "thousands", label: "THOUSANDS", placeValue: 1000 }
       ]);
-      const STARTING_DIGITS = [1, 2, 3, 4];
+      const LEVEL_DEFINITIONS = Object.freeze([
+        {
+          title: "VENT APPRENTICE",
+          chamberCount: 2,
+          targetDigitSum: 7,
+          startingDigits: [1, 2],
+          ledgerSeconds: 120,
+          frictionCycleEnabled: false,
+          frictionManualControlEnabled: false,
+          frictionHighSeconds: 30,
+          frictionZeroSeconds: 10,
+          depthHazardsEnabled: false,
+          hazardInitialDelaySeconds: 0,
+          hazardWarningSeconds: 6,
+          hazardClosedSeconds: 3
+        },
+        {
+          title: "FRICTION ALTERNATION",
+          chamberCount: 3,
+          targetDigitSum: 10,
+          startingDigits: [1, 2, 3],
+          ledgerSeconds: 90,
+          frictionCycleEnabled: true,
+          frictionManualControlEnabled: false,
+          frictionHighSeconds: 45,
+          frictionZeroSeconds: 45,
+          depthHazardsEnabled: false,
+          hazardInitialDelaySeconds: 0,
+          hazardWarningSeconds: 6,
+          hazardClosedSeconds: 3
+        },
+        {
+          title: "CRUSHING DEPTH",
+          chamberCount: 3,
+          targetDigitSum: 12,
+          startingDigits: [1, 2, 3],
+          ledgerSeconds: 120,
+          frictionCycleEnabled: true,
+          frictionManualControlEnabled: true,
+          frictionHighSeconds: 30,
+          frictionZeroSeconds: 30,
+          depthHazardsEnabled: true,
+          hazardInitialDelaySeconds: 8,
+          hazardWarningSeconds: 6,
+          hazardClosedSeconds: 3
+        },
+        {
+          title: "RAPID SHIFTING",
+          chamberCount: 4,
+          targetDigitSum: 14,
+          startingDigits: [1, 2, 3, 4],
+          ledgerSeconds: 90,
+          frictionCycleEnabled: true,
+          frictionManualControlEnabled: true,
+          frictionHighSeconds: 15,
+          frictionZeroSeconds: 15,
+          depthHazardsEnabled: true,
+          hazardInitialDelaySeconds: 6,
+          hazardWarningSeconds: 4,
+          hazardClosedSeconds: 2
+        },
+        {
+          title: "ABYSSAL MASTERY",
+          chamberCount: 4,
+          targetDigitSum: 15,
+          startingDigits: [1, 2, 3, 4],
+          ledgerSeconds: 60,
+          frictionCycleEnabled: true,
+          frictionManualControlEnabled: true,
+          frictionHighSeconds: 3,
+          frictionZeroSeconds: 7,
+          depthHazardsEnabled: true,
+          hazardInitialDelaySeconds: 3,
+          hazardWarningSeconds: 2,
+          hazardClosedSeconds: 2
+        }
+      ]);
+      let currentLevelIndex = 0;
+      let levelConfig = LEVEL_DEFINITIONS[currentLevelIndex];
+      let LEDGER_DURATION_SECONDS = levelConfig.ledgerSeconds;
+      let DEPTH_HAZARDS_ENABLED = levelConfig.depthHazardsEnabled;
+      let FRICTION_MANUAL_CONTROL_ENABLED = levelConfig.frictionManualControlEnabled;
+      let FRICTION_HIGH_SECONDS = levelConfig.frictionHighSeconds;
+      let FRICTION_ZERO_SECONDS = levelConfig.frictionZeroSeconds;
+      let FRICTION_CYCLE_SECONDS = FRICTION_HIGH_SECONDS + FRICTION_ZERO_SECONDS;
+      let FRICTION_WARNING_SECONDS = 1.5;
+      let HAZARD_INITIAL_DELAY_SECONDS = levelConfig.hazardInitialDelaySeconds;
+      let HAZARD_WARNING_SECONDS = levelConfig.hazardWarningSeconds;
+      let HAZARD_CLOSED_SECONDS = levelConfig.hazardClosedSeconds;
+
+      function createChambers(config) {
+        return CHAMBER_TEMPLATES.slice(0, config.chamberCount).map(function (chamber) {
+          return Object.assign({}, chamber);
+        });
+      }
+
+      let CHAMBERS = createChambers(levelConfig);
 
       function recalculateAbacusSums(abacus) {
         const sums = Object.fromEntries(ABACUS_COLUMNS.map(column => [column.id, 0]));
@@ -117,7 +203,7 @@
             chamberIndex: nodeIndex,
             chamberName: chamber.name,
             rods: ABACUS_COLUMNS.map(function (column, columnIndex) {
-              const digit = STARTING_DIGITS[nodeIndex];
+              const digit = levelConfig.startingDigits[nodeIndex];
               return {
                 id: nodeId + "-" + column.id,
                 columnId: column.id,
@@ -150,7 +236,9 @@
           })),
           nodes,
           targetColumnSums: Object.fromEntries(
-            ABACUS_COLUMNS.map(column => [column.id, column.targetSum])
+            ABACUS_COLUMNS.map(function (column) {
+              return [column.id, levelConfig.targetDigitSum * column.placeValue];
+            })
           ),
           currentColumnSums: Object.fromEntries(
             ABACUS_COLUMNS.map(column => [column.id, 0])
@@ -160,7 +248,7 @@
         return abacus;
       }
 
-      const ABACUS_MODEL = createAbacusModel();
+      let ABACUS_MODEL = createAbacusModel();
       const hazardState = {
         elapsedSeconds: 0,
         initialDelaySeconds: HAZARD_INITIAL_DELAY_SECONDS,
@@ -200,6 +288,9 @@
       const gameState = {
         states: GAME_STATES,
         current: GAME_STATES.MENU,
+        levelIndex: currentLevelIndex,
+        levelNumber: currentLevelIndex + 1,
+        levelTitle: levelConfig.title,
         chambers: CHAMBERS,
         abacus: ABACUS_MODEL,
         ledger: ledgerState,
@@ -251,6 +342,80 @@
             console.error("Unable to resume Web Audio.", error);
           });
         }
+      }
+
+      function updateCanvasLabel() {
+        let instructions = "Press Space or Enter to start.";
+        if (gameState.current === GAME_STATES.PLAYING) {
+          instructions = "Press R to instantly restart this level.";
+        } else if (gameState.current === GAME_STATES.LEVEL_CLEAR) {
+          instructions = currentLevelIndex === LEVEL_DEFINITIONS.length - 1
+            ? "Campaign complete. Press R to replay."
+            : "Level clear. Press Space or Enter for the next level.";
+        } else if (gameState.current === GAME_STATES.GAME_OVER) {
+          instructions = "Game over. Press R to instantly retry.";
+        }
+        canvas.setAttribute(
+          "aria-label",
+          "Level " + gameState.levelNumber + ", " + levelConfig.title +
+            ". " + gameState.current + ". " + instructions
+        );
+      }
+
+      function startLevel(index, startImmediately) {
+        currentLevelIndex = index;
+        levelConfig = LEVEL_DEFINITIONS[currentLevelIndex];
+        LEDGER_DURATION_SECONDS = levelConfig.ledgerSeconds;
+        DEPTH_HAZARDS_ENABLED = levelConfig.depthHazardsEnabled;
+        FRICTION_MANUAL_CONTROL_ENABLED = levelConfig.frictionManualControlEnabled;
+        FRICTION_HIGH_SECONDS = levelConfig.frictionHighSeconds;
+        FRICTION_ZERO_SECONDS = levelConfig.frictionZeroSeconds;
+        FRICTION_CYCLE_SECONDS = FRICTION_HIGH_SECONDS + FRICTION_ZERO_SECONDS;
+        HAZARD_INITIAL_DELAY_SECONDS = levelConfig.hazardInitialDelaySeconds;
+        HAZARD_WARNING_SECONDS = levelConfig.hazardWarningSeconds;
+        HAZARD_CLOSED_SECONDS = levelConfig.hazardClosedSeconds;
+
+        CHAMBERS = createChambers(levelConfig);
+        ABACUS_MODEL = createAbacusModel();
+        gameState.chambers = CHAMBERS;
+        gameState.abacus = ABACUS_MODEL;
+        gameState.levelIndex = currentLevelIndex;
+        gameState.levelNumber = currentLevelIndex + 1;
+        gameState.levelTitle = levelConfig.title;
+        gameState.gameOverReason = null;
+        gameState.selectedChamber = 0;
+        gameState.visualTimeSeconds = 0;
+
+        ledgerState.durationSeconds = LEDGER_DURATION_SECONDS;
+        ledgerState.remainingSeconds = LEDGER_DURATION_SECONDS;
+        ledgerState.locked = false;
+        hazardState.elapsedSeconds = 0;
+        hazardState.initialDelaySeconds = HAZARD_INITIAL_DELAY_SECONDS;
+        hazardState.warningSeconds = HAZARD_WARNING_SECONDS;
+        hazardState.closedSeconds = HAZARD_CLOSED_SECONDS;
+        hazardState.phase = "IDLE";
+        hazardState.phaseRemainingSeconds = 0;
+        hazardState.chamberIndices = [];
+        hazardState.fronts.forEach(function (front) {
+          front.chamberIndex = -1;
+          front.phase = "IDLE";
+          front.phaseRemainingSeconds = 0;
+        });
+        frictionCycleState.elapsedSeconds = 0;
+        frictionCycleState.intervalSeconds = FRICTION_CYCLE_SECONDS;
+        frictionCycleState.currentFriction = "HIGH";
+        gameState.playerRig.initialized = false;
+        gameState.playerRig.collisionFlashSeconds = 0;
+
+        draggedChamber = -1;
+        activePointerId = null;
+        draggedAbacusCounter = null;
+        draggingPlayerRig = false;
+        placeRigInChamber(0);
+        gameState.current = startImmediately
+          ? GAME_STATES.PLAYING
+          : GAME_STATES.MENU;
+        updateCanvasLabel();
       }
 
       function playTone(frequency, endFrequency, duration, waveform, volume, startTime) {
@@ -487,7 +652,7 @@
       }
 
       function updateFrictionCycle(deltaTime) {
-        if (ledgerState.locked) return;
+        if (ledgerState.locked || !levelConfig.frictionCycleEnabled) return;
 
         frictionCycleState.elapsedSeconds += deltaTime;
         const cycleTime = frictionCycleState.elapsedSeconds %
@@ -499,6 +664,7 @@
       }
 
       function getFrictionSecondsUntilSwitch() {
+        if (!levelConfig.frictionCycleEnabled) return Infinity;
         const cycleTime = frictionCycleState.elapsedSeconds %
           frictionCycleState.intervalSeconds;
         return cycleTime < FRICTION_HIGH_SECONDS
@@ -507,7 +673,8 @@
       }
 
       function getFrictionTelegraph(index) {
-        if (gameState.current !== GAME_STATES.PLAYING) return null;
+        if (gameState.current !== GAME_STATES.PLAYING ||
+            !levelConfig.frictionCycleEnabled) return null;
         const secondsRemaining = getFrictionSecondsUntilSwitch();
         if (secondsRemaining > FRICTION_WARNING_SECONDS) return null;
 
@@ -529,6 +696,7 @@
         ledgerState.locked = true;
         gameState.current = state;
         gameState.gameOverReason = reason || null;
+        updateCanvasLabel();
         for (const node of ABACUS_MODEL.nodes) {
           for (const rod of node.rods) {
             for (const counter of rod.beadCounters) {
@@ -587,6 +755,7 @@
         drawFrictionLegend();
         drawLedger();
         drawChambers();
+        drawStateOverlay();
       }
 
       function drawBackdrop() {
@@ -642,7 +811,11 @@
 
         context.fillStyle = "#8eabb9";
         context.font = "12px system-ui, sans-serif";
-        context.fillText("LEVEL 5  /  ABYSSAL MASTERY", 28, 56);
+        context.fillText(
+          "LEVEL " + gameState.levelNumber + "  /  " + levelConfig.title,
+          28,
+          56
+        );
 
         context.textAlign = "right";
         context.fillStyle = gameState.current === GAME_STATES.LEVEL_CLEAR
@@ -789,14 +962,16 @@
         context.fill();
         context.fillStyle = "#c1d3d9";
         context.font = "600 10px system-ui, sans-serif";
-        const cycleLabel = gameState.current === GAME_STATES.PLAYING
-          ? friction + (hasManualOverride ? " · MANUAL · RESET " : " · SWITCH ") +
-            formatLedgerTime(secondsUntilSwitch)
-          : gameState.current === GAME_STATES.MENU
-            ? friction + (hasManualOverride
-              ? " · MANUAL · START RESETS"
-              : " · HIGH " + FRICTION_HIGH_SECONDS + "s / ZERO " + FRICTION_ZERO_SECONDS + "s")
-            : friction + " · CYCLE PAUSED";
+        const cycleLabel = !levelConfig.frictionCycleEnabled
+          ? "STATIC HIGH FRICTION"
+          : gameState.current === GAME_STATES.PLAYING
+            ? friction + (hasManualOverride ? " · MANUAL · RESET " : " · SWITCH ") +
+              formatLedgerTime(secondsUntilSwitch)
+            : gameState.current === GAME_STATES.MENU
+              ? friction + (hasManualOverride
+                ? " · MANUAL · START RESETS"
+                : " · HIGH " + FRICTION_HIGH_SECONDS + "s / ZERO " + FRICTION_ZERO_SECONDS + "s")
+              : friction + " · CYCLE PAUSED";
         context.fillText(
           cycleLabel,
           141,
@@ -820,8 +995,10 @@
           28,
           viewHeight - 27
         );
-        const cycleHint = "HIGH " + FRICTION_HIGH_SECONDS + "s · ZERO " +
-          FRICTION_ZERO_SECONDS + "s · PULSE = SHIFT / SURGE";
+        const cycleHint = levelConfig.frictionCycleEnabled
+          ? "HIGH " + FRICTION_HIGH_SECONDS + "s · ZERO " +
+            FRICTION_ZERO_SECONDS + "s · PULSE = SHIFT / SURGE"
+          : "STATIC HIGH FRICTION · PULSE = DEPTH SURGE";
         context.fillText(
           viewWidth < 520
             ? cycleHint
@@ -1107,6 +1284,63 @@
           const y = layout.top + row * (layout.roomHeight + layout.gap);
           drawChamber(chamber, index, x, y, layout.roomWidth, layout.roomHeight);
         });
+      }
+
+      function drawStateOverlay() {
+        if (gameState.current === GAME_STATES.PLAYING ||
+            gameState.current === GAME_STATES.MENU) return;
+
+        const cleared = gameState.current === GAME_STATES.LEVEL_CLEAR;
+        const campaignComplete = cleared &&
+          currentLevelIndex === LEVEL_DEFINITIONS.length - 1;
+        const headline = cleared
+          ? campaignComplete ? "CAMPAIGN COMPLETE" : "LEVEL " + gameState.levelNumber + " CLEAR"
+          : gameState.gameOverReason === "crushed"
+            ? "CRUSHED BY THE DEPTH"
+            : "LEDGER EXPIRED";
+        const detail = cleared
+          ? campaignComplete
+            ? "ALL FIVE ABYSSAL TRIALS SYNCHRONIZED"
+            : levelConfig.title + " · LEDGER SYNCHRONIZED"
+          : gameState.gameOverReason === "crushed"
+            ? "THE CRUSHING DEPTH FRONT CAUGHT YOUR RIG"
+            : "THE LEDGER LOCKED BEFORE THE COLUMNS MATCHED";
+        const prompt = cleared
+          ? campaignComplete
+            ? "PRESS R TO REPLAY THE CAMPAIGN"
+            : "PRESS SPACE / ENTER FOR THE NEXT LEVEL"
+          : "PRESS R TO INSTANTLY RETRY THIS LEVEL";
+        const centerX = viewWidth / 2;
+        const centerY = viewHeight / 2;
+
+        context.save();
+        context.fillStyle = "rgba(3, 10, 18, 0.78)";
+        context.fillRect(0, 0, viewWidth, viewHeight);
+        context.strokeStyle = cleared ? "rgba(141, 227, 190, 0.7)" : "rgba(255, 116, 110, 0.7)";
+        context.lineWidth = 1;
+        context.beginPath();
+        context.roundRect(
+          Math.max(16, centerX - Math.min(250, viewWidth * 0.42)),
+          centerY - 76,
+          Math.min(500, viewWidth - 32),
+          152,
+          12
+        );
+        context.fillStyle = "rgba(9, 29, 43, 0.96)";
+        context.fill();
+        context.stroke();
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+        context.fillStyle = cleared ? "#8de3be" : "#ff806f";
+        context.font = "700 " + (viewWidth < 520 ? "18px" : "23px") + " system-ui, sans-serif";
+        context.fillText(headline, centerX, centerY - 38, viewWidth - 52);
+        context.fillStyle = "#c1d3d9";
+        context.font = "600 10px system-ui, sans-serif";
+        context.fillText(detail, centerX, centerY - 7, viewWidth - 56);
+        context.fillStyle = "#f2c56b";
+        context.font = "700 10px system-ui, sans-serif";
+        context.fillText(prompt, centerX, centerY + 34, viewWidth - 56);
+        context.restore();
       }
 
       function drawChamber(chamber, index, x, y, width, height) {
@@ -1548,6 +1782,24 @@
 
       function handleKeyDown(event) {
         const key = event.key.toLowerCase();
+        if (key === "r" && !event.repeat) {
+          initializeAudio();
+          event.preventDefault();
+          const restartLevel = gameState.current === GAME_STATES.LEVEL_CLEAR &&
+            currentLevelIndex === LEVEL_DEFINITIONS.length - 1
+            ? 0
+            : currentLevelIndex;
+          startLevel(restartLevel, true);
+          return;
+        }
+        if ((key === " " || key === "enter") && !event.repeat &&
+            gameState.current === GAME_STATES.LEVEL_CLEAR &&
+            currentLevelIndex < LEVEL_DEFINITIONS.length - 1) {
+          initializeAudio();
+          event.preventDefault();
+          startLevel(currentLevelIndex + 1, true);
+          return;
+        }
         if (ledgerState.locked) return;
 
         if (["arrowleft", "arrowright", "arrowup", "arrowdown", "w", "a", "s", "d"].includes(key)) {
@@ -1560,15 +1812,7 @@
           initializeAudio();
           event.preventDefault();
           if (gameState.current === GAME_STATES.MENU) {
-            ledgerState.remainingSeconds = ledgerState.durationSeconds;
-            ledgerState.locked = false;
-            hazardState.elapsedSeconds = 0;
-            hazardState.phase = "IDLE";
-            hazardState.phaseRemainingSeconds = 0;
-            frictionCycleState.elapsedSeconds = 0;
-            setSharedFriction("HIGH");
-            gameState.gameOverReason = null;
-            gameState.current = GAME_STATES.PLAYING;
+            startLevel(currentLevelIndex, true);
           } else if (gameState.current === GAME_STATES.PLAYING) {
             const chamber = CHAMBERS[gameState.selectedChamber];
             chamber.active = !chamber.active;
@@ -1746,6 +1990,7 @@
         }
       });
 
+      updateCanvasLabel();
       resizeCanvas();
       window.requestAnimationFrame(frame);
     </script>
