@@ -26,7 +26,7 @@
     </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to select rooms, Space or Enter to toggle a room, and drag a bead to change friction."></canvas>
+    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to select rooms, Space or Enter to toggle a room, drag the friction bead to change friction, or drag weighted abacus beads to adjust ballast."></canvas>
     <script>
       "use strict";
 
@@ -82,6 +82,26 @@
         return sums;
       }
 
+      function createBeadCounter(id, weight, count, maxCount) {
+        return {
+          id,
+          weight,
+          count,
+          maxCount,
+          beads: Array.from({ length: maxCount }, function (_, beadIndex) {
+            const active = beadIndex < count;
+            return {
+              id: id + "-bead-" + (beadIndex + 1),
+              weight,
+              active,
+              position: active ? 1 : 0,
+              targetPosition: active ? 1 : 0,
+              velocity: 0
+            };
+          })
+        };
+      }
+
       function createAbacusModel() {
         const nodes = CHAMBERS.map(function (chamber, nodeIndex) {
           const nodeId = "node-" + String(nodeIndex + 1).padStart(2, "0");
@@ -97,18 +117,18 @@
                 columnIndex,
                 currentSum: 0,
                 beadCounters: [
-                  {
-                    id: nodeId + "-" + column.id + "-five",
-                    weight: column.placeValue * 5,
-                    count: digit >= 5 ? 1 : 0,
-                    maxCount: 1
-                  },
-                  {
-                    id: nodeId + "-" + column.id + "-units",
-                    weight: column.placeValue,
-                    count: digit % 5,
-                    maxCount: 4
-                  }
+                  createBeadCounter(
+                    nodeId + "-" + column.id + "-five",
+                    column.placeValue * 5,
+                    digit >= 5 ? 1 : 0,
+                    1
+                  ),
+                  createBeadCounter(
+                    nodeId + "-" + column.id + "-units",
+                    column.placeValue,
+                    digit % 5,
+                    4
+                  )
                 ]
               };
             })
@@ -152,6 +172,7 @@
       let viewHeight = 0;
       let draggedChamber = -1;
       let activePointerId = null;
+      let draggedAbacusCounter = null;
 
       function resizeCanvas() {
         const pixelRatio = window.devicePixelRatio || 1;
@@ -164,8 +185,26 @@
       }
 
       function update(deltaTime) {
-        // Add game simulation updates here; deltaTime is fixed at 1/60 second.
-        void deltaTime;
+        for (const node of ABACUS_MODEL.nodes) {
+          for (const rod of node.rods) {
+            for (const counter of rod.beadCounters) {
+              for (const bead of counter.beads) {
+                const acceleration =
+                  (bead.targetPosition - bead.position) * 220 - bead.velocity * 29;
+                bead.velocity += acceleration * deltaTime;
+                bead.position = Math.max(
+                  0,
+                  Math.min(1, bead.position + bead.velocity * deltaTime)
+                );
+                if (Math.abs(bead.targetPosition - bead.position) < 0.002 &&
+                    Math.abs(bead.velocity) < 0.02) {
+                  bead.position = bead.targetPosition;
+                  bead.velocity = 0;
+                }
+              }
+            }
+          }
+        }
       }
 
       function render() {
@@ -263,13 +302,27 @@
 
         context.textAlign = "left";
         context.fillStyle = "#7895a2";
-        context.font = "600 9px system-ui, sans-serif";
-        context.fillText("MOVE  ARROWS / WASD     TOGGLE  SPACE / ENTER     DRAG BEAD  FRICTION", 28, viewHeight - 27);
-        context.fillText("SELECT A CHAMBER, THEN TOGGLE ITS ACTIVE STATE OR SLIDE ITS FRICTION BEAD.", 28, viewHeight - 13);
+        context.font = viewWidth < 520
+          ? "600 8px system-ui, sans-serif"
+          : "600 9px system-ui, sans-serif";
+        context.fillText(
+          viewWidth < 520
+            ? "MOVE: ARROWS / WASD   TOGGLE: SPACE / ENTER"
+            : "MOVE  ARROWS / WASD     TOGGLE  SPACE / ENTER     DRAG BEADS TO ADJUST BALLAST",
+          28,
+          viewHeight - 27
+        );
+        context.fillText(
+          viewWidth < 520
+            ? "DRAG FRICTION OR BALLAST BEADS TO ADJUST"
+            : "SLIDE THE FRICTION BEAD OR WEIGHTED ABACUS BEADS TO CHANGE A CHAMBER.",
+          28,
+          viewHeight - 13
+        );
       }
 
       function getGridLayout() {
-        const columns = viewWidth < 520 ? 2 : 4;
+        const columns = viewWidth < 520 ? 3 : 4;
         const rows = Math.ceil(CHAMBERS.length / columns);
         const margin = 24;
         const gap = 8;
@@ -365,6 +418,100 @@
         if (chamber.vent) {
           drawVent(x + width * 0.72, y + height - 11, Math.min(1, height / 105));
         }
+
+        drawAbacusRods(ABACUS_MODEL.nodes[index], x, y, width, height, chamber.active);
+      }
+
+      function drawAbacusRods(node, roomX, roomY, roomWidth, roomHeight, roomActive) {
+        const rods = node.rods;
+        const top = roomY + 64;
+        const bottom = roomY + roomHeight - 16;
+        const rowSpacing = rods.length > 1 ? (bottom - top) / (rods.length - 1) : 0;
+        const labels = ["1", "10", "100", "1K"];
+
+        rods.forEach(function (rod, rodIndex) {
+          const rowY = top + rowSpacing * rodIndex;
+          context.textAlign = "left";
+          context.textBaseline = "middle";
+          context.font = "600 7px system-ui, sans-serif";
+          context.fillStyle = roomActive ? "#839da8" : "#596b74";
+          context.fillText(labels[rodIndex], roomX + 9, rowY, 20);
+
+          rod.beadCounters.forEach(function (counter, counterIndex) {
+            const track = getCounterTrack(roomX, roomY, roomWidth, roomHeight, rodIndex, counterIndex);
+            context.strokeStyle = roomActive
+              ? "rgba(141, 174, 183, 0.28)"
+              : "rgba(141, 174, 183, 0.14)";
+            context.lineWidth = 1;
+            context.beginPath();
+            context.moveTo(track.x, track.y);
+            context.lineTo(track.x + track.width, track.y);
+            context.stroke();
+
+            const groupWidth = Math.min(track.width * 0.36, Math.max(0, track.width - 4));
+            const beadSpacing = counter.maxCount > 1
+              ? groupWidth / (counter.maxCount - 1)
+              : 0;
+            counter.beads.forEach(function (bead, beadIndex) {
+              const activeX = track.x + 2 + beadIndex * beadSpacing;
+              const inactiveX = track.x + track.width - groupWidth - 2 + beadIndex * beadSpacing;
+              const beadX = inactiveX + (activeX - inactiveX) * bead.position;
+              const beadRadius = Math.min(2.5, Math.max(1.7, track.width / 11));
+              context.fillStyle = bead.active
+                ? (counterIndex === 0 ? "#f2c56b" : "#65d9d4")
+                : roomActive ? "#728995" : "#53636c";
+              context.beginPath();
+              context.arc(beadX, track.y, beadRadius, 0, Math.PI * 2);
+              context.fill();
+              context.strokeStyle = roomActive ? "#d9eff0" : "#829096";
+              context.lineWidth = 0.7;
+              context.stroke();
+            });
+          });
+        });
+      }
+
+      function getCounterTrack(roomX, roomY, roomWidth, roomHeight, rodIndex, counterIndex) {
+        const top = roomY + 64;
+        const bottom = roomY + roomHeight - 16;
+        const rowSpacing = ABACUS_COLUMNS.length > 1
+          ? (bottom - top) / (ABACUS_COLUMNS.length - 1)
+          : 0;
+        const rowY = top + rowSpacing * rodIndex;
+        const isFiveCounter = counterIndex === 0;
+        return {
+          x: roomX + (isFiveCounter ? 33 : 56),
+          y: rowY + (isFiveCounter ? -2.7 : 2.7),
+          width: isFiveCounter ? Math.min(18, roomWidth - 38) : Math.max(12, roomWidth - 82)
+        };
+      }
+
+      function setBeadCounterCount(counter, pointerX, track) {
+        const fraction = Math.max(0, Math.min(1, (pointerX - track.x) / track.width));
+        counter.count = Math.round((1 - fraction) * counter.maxCount);
+        counter.beads.forEach(function (bead, beadIndex) {
+          bead.active = beadIndex < counter.count;
+          bead.targetPosition = bead.active ? 1 : 0;
+        });
+        recalculateAbacusSums(ABACUS_MODEL);
+      }
+
+      function findAbacusCounterAt(room, point) {
+        const node = ABACUS_MODEL.nodes[room.index];
+        for (let rodIndex = 0; rodIndex < node.rods.length; rodIndex += 1) {
+          const rod = node.rods[rodIndex];
+          for (let counterIndex = 0; counterIndex < rod.beadCounters.length; counterIndex += 1) {
+            const track = getCounterTrack(
+              room.x, room.y, room.width, room.height, rodIndex, counterIndex
+            );
+            if (Math.abs(point.y - track.y) <= 5 &&
+                point.x >= track.x - 3 &&
+                point.x <= track.x + track.width + 3) {
+              return { counter: rod.beadCounters[counterIndex], track };
+            }
+          }
+        }
+        return null;
       }
 
       function selectChamberAt(x, y) {
@@ -445,12 +592,30 @@
           activePointerId = event.pointerId;
           canvas.setPointerCapture(event.pointerId);
           setChamberFriction(room.index, point.x, room.x, room.width);
+          return;
+        }
+
+        const abacusHit = findAbacusCounterAt(room, point);
+        if (abacusHit) {
+          draggedAbacusCounter = abacusHit;
+          activePointerId = event.pointerId;
+          canvas.setPointerCapture(event.pointerId);
+          setBeadCounterCount(abacusHit.counter, point.x, abacusHit.track);
         }
       }
 
       function handlePointerMove(event) {
-        if (draggedChamber < 0 || event.pointerId !== activePointerId) return;
+        if (event.pointerId !== activePointerId) return;
         const point = getCanvasPosition(event);
+        if (draggedAbacusCounter) {
+          setBeadCounterCount(
+            draggedAbacusCounter.counter,
+            point.x,
+            draggedAbacusCounter.track
+          );
+          return;
+        }
+        if (draggedChamber < 0) return;
         const room = selectChamberAt(point.x, point.y);
         if (room && room.index === draggedChamber) {
           setChamberFriction(room.index, point.x, room.x, room.width);
@@ -467,6 +632,7 @@
       function handlePointerUp(event) {
         if (event.pointerId !== activePointerId) return;
         draggedChamber = -1;
+        draggedAbacusCounter = null;
         activePointerId = null;
       }
 
