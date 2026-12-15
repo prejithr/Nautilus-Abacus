@@ -26,7 +26,7 @@
     </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to select rooms, Space or Enter to toggle a room, drag the friction bead to change friction, or drag weighted abacus beads to adjust ballast."></canvas>
+    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to select rooms, Space or Enter to toggle a room, drag the friction bead to change friction, or drag weighted abacus beads to adjust ballast. Zero-friction beads slide to a boundary or another bead; high-friction beads snap to slots."></canvas>
     <script>
       "use strict";
 
@@ -39,23 +39,23 @@
         GAME_OVER: "GAME_OVER"
       });
       const FRICTION_STYLES = Object.freeze({
-        LOW: { label: "LOW", color: "#53d6d1", level: 1 },
+        ZERO: { label: "ZERO", color: "#53d6d1", level: 1 },
         MEDIUM: { label: "MED", color: "#f2c56b", level: 2 },
         HIGH: { label: "HIGH", color: "#ff806f", level: 3 }
       });
       const CHAMBERS = [
-        { name: "NORTH SHELF", friction: "MEDIUM", vent: false, active: true },
-        { name: "BLACK SMOKER", friction: "LOW", vent: true, active: true },
+        { name: "NORTH SHELF", friction: "HIGH", vent: false, active: true },
+        { name: "BLACK SMOKER", friction: "ZERO", vent: true, active: true },
         { name: "VENT FIELD", friction: "HIGH", vent: true, active: true },
-        { name: "EAST RIFT", friction: "MEDIUM", vent: false, active: true },
-        { name: "SILT BASIN", friction: "LOW", vent: false, active: true },
-        { name: "OLD CALDERA", friction: "HIGH", vent: true, active: true },
-        { name: "MIDNIGHT WALL", friction: "MEDIUM", vent: false, active: true },
-        { name: "BRINE POOL", friction: "LOW", vent: true, active: true },
+        { name: "EAST RIFT", friction: "ZERO", vent: false, active: true },
+        { name: "SILT BASIN", friction: "HIGH", vent: false, active: true },
+        { name: "OLD CALDERA", friction: "ZERO", vent: true, active: true },
+        { name: "MIDNIGHT WALL", friction: "HIGH", vent: false, active: true },
+        { name: "BRINE POOL", friction: "ZERO", vent: true, active: true },
         { name: "WESTERN LEDGE", friction: "HIGH", vent: false, active: true },
-        { name: "ASH GARDEN", friction: "MEDIUM", vent: true, active: true },
+        { name: "ASH GARDEN", friction: "ZERO", vent: true, active: true },
         { name: "THE NARROWS", friction: "HIGH", vent: false, active: true },
-        { name: "TRENCH FLOOR", friction: "LOW", vent: true, active: true }
+        { name: "TRENCH FLOOR", friction: "ZERO", vent: true, active: true }
       ];
       const ABACUS_COLUMNS = Object.freeze([
         { id: "ones", label: "ONES", placeValue: 1, targetSum: 64 },
@@ -90,12 +90,17 @@
           maxCount,
           beads: Array.from({ length: maxCount }, function (_, beadIndex) {
             const active = beadIndex < count;
+            const edge = 0.06;
+            const spacing = 0.21;
+            const position = active
+              ? edge + beadIndex * spacing
+              : 1 - edge - (maxCount - 1 - beadIndex) * spacing;
             return {
               id: id + "-bead-" + (beadIndex + 1),
               weight,
               active,
-              position: active ? 1 : 0,
-              targetPosition: active ? 1 : 0,
+              position,
+              targetPosition: position,
               velocity: 0
             };
           })
@@ -184,17 +189,73 @@
         context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       }
 
+      function getBeadSlotPosition(counter, beadIndex, active) {
+        const edge = 0.06;
+        const spacing = 0.21;
+        return active
+          ? edge + beadIndex * spacing
+          : 1 - edge - (counter.maxCount - 1 - beadIndex) * spacing;
+      }
+
+      function advanceZeroFrictionCounter(counter, deltaTime) {
+        const edge = 0.06;
+        const spacing = 0.21;
+        for (const bead of counter.beads) {
+          bead.position += bead.velocity * deltaTime;
+          if (bead.position <= edge) {
+            bead.position = edge;
+            if (bead.velocity < 0) bead.velocity = 0;
+          } else if (bead.position >= 1 - edge) {
+            bead.position = 1 - edge;
+            if (bead.velocity > 0) bead.velocity = 0;
+          }
+        }
+
+        for (let i = 1; i < counter.beads.length; i += 1) {
+          const left = counter.beads[i - 1];
+          const right = counter.beads[i];
+          if (right.position - left.position >= spacing) continue;
+
+          if (right.velocity < 0 && left.velocity <= 0) {
+            right.position = left.position + spacing;
+            right.velocity = 0;
+          } else if (left.velocity > 0 && right.velocity >= 0) {
+            left.position = right.position - spacing;
+            left.velocity = 0;
+          } else {
+            const center = (left.position + right.position) / 2;
+            left.position = center - spacing / 2;
+            right.position = center + spacing / 2;
+            left.velocity = 0;
+            right.velocity = 0;
+          }
+        }
+      }
+
       function update(deltaTime) {
         for (const node of ABACUS_MODEL.nodes) {
+          const friction = CHAMBERS[node.chamberIndex].friction;
           for (const rod of node.rods) {
             for (const counter of rod.beadCounters) {
-              for (const bead of counter.beads) {
+              if (friction === "ZERO") {
+                advanceZeroFrictionCounter(counter, deltaTime);
+                continue;
+              }
+
+              for (let i = 0; i < counter.beads.length; i += 1) {
+                const bead = counter.beads[i];
+                if (friction === "HIGH") {
+                  bead.position = bead.targetPosition;
+                  bead.velocity = 0;
+                  continue;
+                }
+
                 const acceleration =
                   (bead.targetPosition - bead.position) * 220 - bead.velocity * 29;
                 bead.velocity += acceleration * deltaTime;
                 bead.position = Math.max(
-                  0,
-                  Math.min(1, bead.position + bead.velocity * deltaTime)
+                  0.06,
+                  Math.min(0.94, bead.position + bead.velocity * deltaTime)
                 );
                 if (Math.abs(bead.targetPosition - bead.position) < 0.002 &&
                     Math.abs(bead.velocity) < 0.02) {
@@ -283,9 +344,9 @@
         context.fillText("FLOOR FRICTION", 28, 89);
 
         const entries = [
-          { key: "LOW", text: "SLICK" },
-          { key: "MEDIUM", text: "NORMAL" },
-          { key: "HIGH", text: "GRIPPY" }
+          { key: "ZERO", text: "ZERO" },
+          { key: "MEDIUM", text: "MEDIUM" },
+          { key: "HIGH", text: "HIGH" }
         ];
         let x = 132;
         for (const entry of entries) {
@@ -314,8 +375,8 @@
         );
         context.fillText(
           viewWidth < 520
-            ? "DRAG FRICTION OR BALLAST BEADS TO ADJUST"
-            : "SLIDE THE FRICTION BEAD OR WEIGHTED ABACUS BEADS TO CHANGE A CHAMBER.",
+            ? "DRAG BEADS  ·  ZERO GLIDES  ·  HIGH SNAPS"
+            : "ZERO-FRICTION BEADS GLIDE; HIGH-FRICTION BEADS SNAP TO SLOTS.",
           28,
           viewHeight - 13
         );
@@ -448,14 +509,8 @@
             context.lineTo(track.x + track.width, track.y);
             context.stroke();
 
-            const groupWidth = Math.min(track.width * 0.36, Math.max(0, track.width - 4));
-            const beadSpacing = counter.maxCount > 1
-              ? groupWidth / (counter.maxCount - 1)
-              : 0;
-            counter.beads.forEach(function (bead, beadIndex) {
-              const activeX = track.x + 2 + beadIndex * beadSpacing;
-              const inactiveX = track.x + track.width - groupWidth - 2 + beadIndex * beadSpacing;
-              const beadX = inactiveX + (activeX - inactiveX) * bead.position;
+            counter.beads.forEach(function (bead) {
+              const beadX = track.x + bead.position * track.width;
               const beadRadius = Math.min(2.5, Math.max(1.7, track.width / 11));
               context.fillStyle = bead.active
                 ? (counterIndex === 0 ? "#f2c56b" : "#65d9d4")
@@ -486,14 +541,38 @@
         };
       }
 
-      function setBeadCounterCount(counter, pointerX, track) {
+      function setBeadCounterCount(counter, pointerX, track, chamber) {
         const fraction = Math.max(0, Math.min(1, (pointerX - track.x) / track.width));
         counter.count = Math.round((1 - fraction) * counter.maxCount);
         counter.beads.forEach(function (bead, beadIndex) {
+          const wasActive = bead.active;
           bead.active = beadIndex < counter.count;
-          bead.targetPosition = bead.active ? 1 : 0;
+          bead.targetPosition = getBeadSlotPosition(counter, beadIndex, bead.active);
+
+          if (chamber.friction === "HIGH") {
+            bead.position = bead.targetPosition;
+            bead.velocity = 0;
+          } else if (chamber.friction === "ZERO" && wasActive !== bead.active) {
+            bead.velocity = bead.active ? -1.6 : 1.6;
+          }
         });
         recalculateAbacusSums(ABACUS_MODEL);
+      }
+
+      function applyRoomFriction(index) {
+        const chamber = CHAMBERS[index];
+        const node = ABACUS_MODEL.nodes[index];
+        for (const rod of node.rods) {
+          for (const counter of rod.beadCounters) {
+            counter.beads.forEach(function (bead, beadIndex) {
+              bead.targetPosition = getBeadSlotPosition(counter, beadIndex, bead.active);
+              if (chamber.friction === "HIGH") {
+                bead.position = bead.targetPosition;
+                bead.velocity = 0;
+              }
+            });
+          }
+        }
       }
 
       function findAbacusCounterAt(room, point) {
@@ -507,7 +586,11 @@
             if (Math.abs(point.y - track.y) <= 5 &&
                 point.x >= track.x - 3 &&
                 point.x <= track.x + track.width + 3) {
-              return { counter: rod.beadCounters[counterIndex], track };
+              return {
+                counter: rod.beadCounters[counterIndex],
+                track,
+                chamberIndex: room.index
+              };
             }
           }
         }
@@ -534,7 +617,8 @@
         const meterWidth = Math.min(66, roomWidth - 36);
         const position = Math.max(0, Math.min(1, (pointerX - meterX) / meterWidth));
         const level = Math.round(position * 2) + 1;
-        CHAMBERS[index].friction = ["LOW", "MEDIUM", "HIGH"][level - 1];
+        CHAMBERS[index].friction = ["ZERO", "MEDIUM", "HIGH"][level - 1];
+        applyRoomFriction(index);
       }
 
       function moveSelectedChamber(key) {
@@ -600,7 +684,12 @@
           draggedAbacusCounter = abacusHit;
           activePointerId = event.pointerId;
           canvas.setPointerCapture(event.pointerId);
-          setBeadCounterCount(abacusHit.counter, point.x, abacusHit.track);
+          setBeadCounterCount(
+            abacusHit.counter,
+            point.x,
+            abacusHit.track,
+            CHAMBERS[abacusHit.chamberIndex]
+          );
         }
       }
 
@@ -611,7 +700,8 @@
           setBeadCounterCount(
             draggedAbacusCounter.counter,
             point.x,
-            draggedAbacusCounter.track
+            draggedAbacusCounter.track,
+            CHAMBERS[draggedAbacusCounter.chamberIndex]
           );
           return;
         }
