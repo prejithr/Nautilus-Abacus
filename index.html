@@ -26,19 +26,19 @@
     </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="Level 2, a three-node abacus puzzle. Use arrow keys or WASD to move between chambers, or click and drag the rig. Space or Enter starts the 120-second ledger and toggles a chamber during play. Drag weighted abacus beads to match each place-value target. All rooms switch between high and zero friction every 90 seconds. Depth hazards are disabled."></canvas>
+    <canvas id="game-canvas" aria-label="Level 3, a three-node abacus puzzle. Use arrow keys or WASD to move between chambers, or click and drag the rig. Space or Enter starts the 120-second ledger and toggles a chamber during play. Drag weighted abacus beads to match each place-value target. Adjust room friction manually; all rooms reset together every 90 seconds. Avoid the sweeping depth gradients after the initial grace period."></canvas>
     <script>
       "use strict";
 
       const FIXED_DELTA = 1 / 60;
       const MAX_FRAME_DELTA = 0.25;
       const LEDGER_DURATION_SECONDS = 120;
-      const DEPTH_HAZARDS_ENABLED = false;
-      const FRICTION_MANUAL_CONTROL_ENABLED = false;
+      const DEPTH_HAZARDS_ENABLED = true;
+      const FRICTION_MANUAL_CONTROL_ENABLED = true;
       const FRICTION_CYCLE_SECONDS = 90;
       const HAZARD_INITIAL_DELAY_SECONDS = 8;
-      const HAZARD_WARNING_SECONDS = 2;
-      const HAZARD_CLOSED_SECONDS = 2;
+      const HAZARD_WARNING_SECONDS = 6;
+      const HAZARD_CLOSED_SECONDS = 3;
       const GAME_STATES = Object.freeze({
         MENU: "MENU",
         PLAYING: "PLAYING",
@@ -51,8 +51,8 @@
         HIGH: { label: "HIGH", color: "#ff806f", level: 3 }
       });
       const CHAMBERS = [
-        { name: "NORTH SHELF", friction: "HIGH", vent: false, active: true },
-        { name: "BLACK SMOKER", friction: "HIGH", vent: true, active: true },
+        { name: "NORTH SHELF", friction: "HIGH", vent: true, active: true },
+        { name: "BLACK SMOKER", friction: "HIGH", vent: false, active: true },
         { name: "VENT FIELD", friction: "HIGH", vent: true, active: true }
       ];
       const ABACUS_COLUMNS = Object.freeze([
@@ -164,7 +164,7 @@
         closedSeconds: HAZARD_CLOSED_SECONDS,
         phase: "IDLE",
         phaseRemainingSeconds: 0,
-        column: -1,
+        chamberIndex: -1,
         direction: 1
       };
       const frictionCycleState = {
@@ -389,21 +389,21 @@
         const timeSinceStart = hazardState.elapsedSeconds - hazardState.initialDelaySeconds;
         if (timeSinceStart < 0) {
           hazardState.phase = "IDLE";
-          hazardState.column = -1;
+          hazardState.chamberIndex = -1;
           hazardState.phaseRemainingSeconds = 0;
           return;
         }
 
-        const columns = getGridLayout().columns;
+        const chamberCount = CHAMBERS.length;
         const stepDuration = hazardState.warningSeconds + hazardState.closedSeconds;
-        const sweepSteps = Math.max(1, 2 * (columns - 1));
+        const sweepSteps = Math.max(1, 2 * (chamberCount - 1));
         const sweepDuration = sweepSteps * stepDuration;
         const sweepTime = timeSinceStart % sweepDuration;
         const step = Math.floor(sweepTime / stepDuration);
         const stepTime = sweepTime % stepDuration;
 
-        hazardState.direction = step < columns - 1 ? 1 : -1;
-        hazardState.column = step < columns ? step : sweepSteps - step;
+        hazardState.direction = step < chamberCount - 1 ? 1 : -1;
+        hazardState.chamberIndex = step < chamberCount ? step : sweepSteps - step;
         if (stepTime < hazardState.warningSeconds) {
           hazardState.phase = "WARNING";
           hazardState.phaseRemainingSeconds = hazardState.warningSeconds - stepTime;
@@ -479,7 +479,7 @@
 
         context.fillStyle = "#8eabb9";
         context.font = "12px system-ui, sans-serif";
-        context.fillText("LEVEL 2  /  THREE-NODE ABACUS", 28, 56);
+        context.fillText("LEVEL 3  /  DEPTH GRADIENT INTRO", 28, 56);
 
         context.textAlign = "right";
         context.fillStyle = gameState.current === GAME_STATES.LEVEL_CLEAR
@@ -544,10 +544,11 @@
         context.fillStyle = "#89a5b2";
         context.font = "600 10px system-ui, sans-serif";
         context.fillText("FLOOR FRICTION", 28, 89);
-        const friction = frictionCycleState.currentFriction;
+        const friction = CHAMBERS[gameState.selectedChamber].friction;
         const style = FRICTION_STYLES[friction];
         const secondsUntilSwitch = frictionCycleState.intervalSeconds -
           (frictionCycleState.elapsedSeconds % frictionCycleState.intervalSeconds);
+        const hasManualOverride = friction !== frictionCycleState.currentFriction;
         context.fillStyle = style.color;
         context.beginPath();
         context.arc(132, 89, 4, 0, Math.PI * 2);
@@ -555,9 +556,11 @@
         context.fillStyle = "#c1d3d9";
         context.font = "600 10px system-ui, sans-serif";
         const cycleLabel = gameState.current === GAME_STATES.PLAYING
-          ? friction + " · SWITCH IN " + formatLedgerTime(secondsUntilSwitch)
+          ? friction + (hasManualOverride ? " · MANUAL · RESET IN " : " · SWITCH IN ") +
+            formatLedgerTime(secondsUntilSwitch)
           : gameState.current === GAME_STATES.MENU
-            ? friction + " · EVERY " + formatLedgerTime(frictionCycleState.intervalSeconds)
+            ? friction + (hasManualOverride ? " · MANUAL · START RESETS" : " · EVERY ") +
+              (hasManualOverride ? "" : formatLedgerTime(frictionCycleState.intervalSeconds))
             : friction + " · CYCLE PAUSED";
         context.fillText(
           cycleLabel,
@@ -582,12 +585,12 @@
           28,
           viewHeight - 27
         );
-        const cycleHint = "HIGH SNAPS · ZERO GLIDES · SHARED CYCLE " +
+        const cycleHint = "DRAG FRICTION TO SET ROOM · RESET " +
           formatLedgerTime(frictionCycleState.intervalSeconds);
         context.fillText(
           viewWidth < 520
             ? cycleHint
-            : "HIGH SNAPS · ZERO GLIDES · ALL ROOMS SWITCH EVERY " +
+            : "HIGH SNAPS · ZERO GLIDES · MANUAL ROOM SHIFTS; ALL RESET EVERY " +
               formatLedgerTime(frictionCycleState.intervalSeconds),
           28,
           viewHeight - 13
@@ -668,20 +671,11 @@
         if (!DEPTH_HAZARDS_ENABLED ||
             gameState.current !== GAME_STATES.PLAYING ||
             hazardState.phase !== "CRUSHING" ||
-            hazardState.column < 0) {
+            hazardState.chamberIndex < 0) {
           return null;
         }
 
-        const layout = getGridLayout();
-        const x = layout.margin + hazardState.column * (layout.roomWidth + layout.gap);
-        const bottom = layout.top + layout.rows * layout.roomHeight +
-          (layout.rows - 1) * layout.gap;
-        return {
-          x,
-          y: layout.top,
-          width: layout.roomWidth,
-          height: bottom - layout.top
-        };
+        return getChamberBounds(hazardState.chamberIndex);
       }
 
       function clampRigPosition(centerX, centerY, bounds) {
@@ -986,8 +980,8 @@
       function getChamberHazardPhase(index) {
         if (!DEPTH_HAZARDS_ENABLED ||
             gameState.current !== GAME_STATES.PLAYING ||
-            hazardState.column < 0) return null;
-        if (index % getGridLayout().columns !== hazardState.column) return null;
+            hazardState.chamberIndex < 0) return null;
+        if (index !== hazardState.chamberIndex) return null;
         return hazardState.phase === "WARNING" || hazardState.phase === "CRUSHING"
           ? hazardState.phase
           : null;
@@ -1228,7 +1222,7 @@
             hazardState.elapsedSeconds = 0;
             hazardState.phase = "IDLE";
             hazardState.phaseRemainingSeconds = 0;
-            hazardState.column = -1;
+            hazardState.chamberIndex = -1;
             hazardState.direction = 1;
             frictionCycleState.elapsedSeconds = 0;
             setSharedFriction("HIGH");
