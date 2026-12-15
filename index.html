@@ -57,11 +57,89 @@
         { name: "THE NARROWS", friction: "HIGH", vent: false, active: true },
         { name: "TRENCH FLOOR", friction: "LOW", vent: true, active: true }
       ];
+      const ABACUS_COLUMNS = Object.freeze([
+        { id: "ones", label: "ONES", placeValue: 1, targetSum: 64 },
+        { id: "tens", label: "TENS", placeValue: 10, targetSum: 640 },
+        { id: "hundreds", label: "HUNDREDS", placeValue: 100, targetSum: 6400 },
+        { id: "thousands", label: "THOUSANDS", placeValue: 1000, targetSum: 64000 }
+      ]);
+      const STARTING_DIGITS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2];
+
+      function recalculateAbacusSums(abacus) {
+        const sums = Object.fromEntries(ABACUS_COLUMNS.map(column => [column.id, 0]));
+
+        for (const node of abacus.nodes) {
+          for (const rod of node.rods) {
+            rod.currentSum = rod.beadCounters.reduce(
+              (sum, counter) => sum + counter.count * counter.weight,
+              0
+            );
+            sums[rod.columnId] += rod.currentSum;
+          }
+        }
+
+        abacus.currentColumnSums = sums;
+        return sums;
+      }
+
+      function createAbacusModel() {
+        const nodes = CHAMBERS.map(function (chamber, nodeIndex) {
+          const nodeId = "node-" + String(nodeIndex + 1).padStart(2, "0");
+          return {
+            id: nodeId,
+            chamberIndex: nodeIndex,
+            chamberName: chamber.name,
+            rods: ABACUS_COLUMNS.map(function (column, columnIndex) {
+              const digit = STARTING_DIGITS[nodeIndex];
+              return {
+                id: nodeId + "-" + column.id,
+                columnId: column.id,
+                columnIndex,
+                currentSum: 0,
+                beadCounters: [
+                  {
+                    id: nodeId + "-" + column.id + "-five",
+                    weight: column.placeValue * 5,
+                    count: digit >= 5 ? 1 : 0,
+                    maxCount: 1
+                  },
+                  {
+                    id: nodeId + "-" + column.id + "-units",
+                    weight: column.placeValue,
+                    count: digit % 5,
+                    maxCount: 4
+                  }
+                ]
+              };
+            })
+          };
+        });
+
+        const abacus = {
+          columns: ABACUS_COLUMNS.map(column => ({
+            id: column.id,
+            label: column.label,
+            placeValue: column.placeValue
+          })),
+          nodes,
+          targetColumnSums: Object.fromEntries(
+            ABACUS_COLUMNS.map(column => [column.id, column.targetSum])
+          ),
+          currentColumnSums: Object.fromEntries(
+            ABACUS_COLUMNS.map(column => [column.id, 0])
+          )
+        };
+        recalculateAbacusSums(abacus);
+        return abacus;
+      }
+
+      const ABACUS_MODEL = createAbacusModel();
 
       const gameState = {
         states: GAME_STATES,
         current: GAME_STATES.MENU,
         chambers: CHAMBERS,
+        abacus: ABACUS_MODEL,
         selectedChamber: 0
       };
       window.gameState = gameState;
