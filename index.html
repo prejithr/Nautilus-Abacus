@@ -224,6 +224,7 @@
 
       const canvas = document.getElementById("game-canvas");
       const context = canvas.getContext("2d");
+      const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
       let accumulator = 0;
       let previousTime = 0;
       let viewWidth = 0;
@@ -232,6 +233,81 @@
       let activePointerId = null;
       let draggedAbacusCounter = null;
       let draggingPlayerRig = false;
+      let audioContext = null;
+      let audioMasterGain = null;
+      let lastBeadSoundAtMs = -Infinity;
+      let lastFrictionSoundAtMs = -Infinity;
+
+      function initializeAudio() {
+        if (!AudioContextConstructor) return;
+        if (!audioContext) {
+          audioContext = new AudioContextConstructor();
+          audioMasterGain = audioContext.createGain();
+          audioMasterGain.gain.value = 0.35;
+          audioMasterGain.connect(audioContext.destination);
+        }
+        if (audioContext.state === "suspended") {
+          audioContext.resume().catch(function (error) {
+            console.error("Unable to resume Web Audio.", error);
+          });
+        }
+      }
+
+      function playTone(frequency, endFrequency, duration, waveform, volume, startTime) {
+        if (!audioContext || !audioMasterGain) return;
+
+        const now = startTime === undefined ? audioContext.currentTime : startTime;
+        const oscillator = audioContext.createOscillator();
+        const envelope = audioContext.createGain();
+        oscillator.type = waveform;
+        oscillator.frequency.setValueAtTime(frequency, now);
+        if (endFrequency > 0) {
+          oscillator.frequency.exponentialRampToValueAtTime(endFrequency, now + duration);
+        }
+        envelope.gain.setValueAtTime(0.0001, now);
+        envelope.gain.exponentialRampToValueAtTime(volume, now + 0.008);
+        envelope.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+        oscillator.connect(envelope);
+        envelope.connect(audioMasterGain);
+        oscillator.addEventListener("ended", function () {
+          oscillator.disconnect();
+          envelope.disconnect();
+        }, { once: true });
+        oscillator.start(now);
+        oscillator.stop(now + duration + 0.01);
+      }
+
+      function playBeadSlide(friction) {
+        const now = performance.now();
+        if (now - lastBeadSoundAtMs < 55) return;
+        lastBeadSoundAtMs = now;
+        const frequency = friction === "ZERO" ? 420 : 620;
+        playTone(frequency, frequency * 0.68, 0.075, "triangle", 0.065);
+      }
+
+      function playLedgerTick(remainingSeconds) {
+        const urgent = remainingSeconds <= 10;
+        const frequency = urgent ? 1280 : 920;
+        const now = audioContext ? audioContext.currentTime : 0;
+        playTone(frequency, frequency * 0.92, 0.07, "triangle", 0.055, now);
+        playTone(frequency * 1.48, frequency * 1.35, 0.045, "sine", 0.025, now);
+      }
+
+      function playFrictionShift(friction) {
+        const nowMs = performance.now();
+        if (nowMs - lastFrictionSoundAtMs < 70) return;
+        lastFrictionSoundAtMs = nowMs;
+        const frequency = friction === "HIGH" ? 660 : friction === "ZERO" ? 330 : 480;
+        playTone(frequency, frequency * 1.25, 0.14, "triangle", 0.07);
+        playTone(frequency * 1.5, frequency * 1.2, 0.09, "sine", 0.025);
+      }
+
+      function playDepthWarning() {
+        if (!audioContext) return;
+        const now = audioContext.currentTime;
+        playTone(780, 560, 0.2, "sine", 0.075, now);
+        playTone(1170, 900, 0.11, "triangle", 0.035, now + 0.07);
+      }
 
       function resizeCanvas() {
         const pixelRatio = window.devicePixelRatio || 1;
@@ -351,8 +427,10 @@
         const stepDuration = hazardState.warningSeconds + hazardState.closedSeconds;
         const sweepSteps = Math.max(1, 2 * (CHAMBERS.length - 1));
         const sweepDuration = sweepSteps * stepDuration;
+        let warningStarted = false;
 
         hazardState.fronts.forEach(function (front) {
+          const previousPhase = front.phase;
           const elapsed = hazardState.elapsedSeconds -
             hazardState.initialDelaySeconds -
             front.startOffsetSeconds;
@@ -380,6 +458,9 @@
             front.phase = "CRUSHING";
             front.phaseRemainingSeconds = stepDuration - stepTime;
           }
+          if (front.phase === "WARNING" && previousPhase !== "WARNING") {
+            warningStarted = true;
+          }
         });
 
         hazardState.chamberIndices = Array.from(new Set(
@@ -402,6 +483,7 @@
         hazardState.phaseRemainingSeconds = activeFront
           ? activeFront.phaseRemainingSeconds
           : 0;
+        if (warningStarted) playDepthWarning();
       }
 
       function updateFrictionCycle(deltaTime) {
@@ -468,10 +550,15 @@
           return;
         }
 
+        const previousRemainingSeconds = ledgerState.remainingSeconds;
         ledgerState.remainingSeconds = Math.max(
           0,
           ledgerState.remainingSeconds - deltaTime
         );
+        if (Math.ceil(ledgerState.remainingSeconds) <
+            Math.ceil(previousRemainingSeconds)) {
+          playLedgerTick(ledgerState.remainingSeconds);
+        }
         if (ledgerState.remainingSeconds === 0) {
           finishLedger(GAME_STATES.GAME_OVER, "ledger_expired");
         }
@@ -1338,6 +1425,7 @@
 
       function setBeadCounterCount(counter, pointerX, track, chamber) {
         const fraction = Math.max(0, Math.min(1, (pointerX - track.x) / track.width));
+        const previousCount = counter.count;
         counter.count = Math.round((1 - fraction) * counter.maxCount);
         counter.beads.forEach(function (bead, beadIndex) {
           const wasActive = bead.active;
@@ -1351,6 +1439,9 @@
             bead.velocity = bead.active ? -1.6 : 1.6;
           }
         });
+        if (counter.count !== previousCount) {
+          playBeadSlide(chamber.friction);
+        }
         recalculateAbacusSums(ABACUS_MODEL);
       }
 
@@ -1371,11 +1462,15 @@
       }
 
       function setSharedFriction(friction) {
+        const changed = CHAMBERS.some(function (chamber) {
+          return chamber.friction !== friction;
+        });
         frictionCycleState.currentFriction = friction;
         CHAMBERS.forEach(function (chamber, index) {
           chamber.friction = friction;
           applyRoomFriction(index);
         });
+        if (changed) playFrictionShift(friction);
       }
 
       function findAbacusCounterAt(room, point) {
@@ -1421,8 +1516,11 @@
         const meterWidth = Math.min(66, roomWidth - 36);
         const position = Math.max(0, Math.min(1, (pointerX - meterX) / meterWidth));
         const level = Math.round(position * 2) + 1;
-        CHAMBERS[index].friction = ["ZERO", "MEDIUM", "HIGH"][level - 1];
+        const friction = ["ZERO", "MEDIUM", "HIGH"][level - 1];
+        if (CHAMBERS[index].friction === friction) return;
+        CHAMBERS[index].friction = friction;
         applyRoomFriction(index);
+        playFrictionShift(friction);
       }
 
       function moveSelectedChamber(key) {
@@ -1453,11 +1551,13 @@
         if (ledgerState.locked) return;
 
         if (["arrowleft", "arrowright", "arrowup", "arrowdown", "w", "a", "s", "d"].includes(key)) {
+          initializeAudio();
           event.preventDefault();
           moveSelectedChamber(key);
           return;
         }
         if ((key === " " || key === "enter") && !event.repeat) {
+          initializeAudio();
           event.preventDefault();
           if (gameState.current === GAME_STATES.MENU) {
             ledgerState.remainingSeconds = ledgerState.durationSeconds;
@@ -1483,6 +1583,7 @@
 
       function handlePointerDown(event) {
         if (ledgerState.locked) return;
+        initializeAudio();
         const point = getCanvasPosition(event);
         const room = selectChamberAt(point.x, point.y);
         if (!room || isChamberClosed(room.index)) return;
