@@ -38,6 +38,25 @@
         LEVEL_CLEAR: "LEVEL_CLEAR",
         GAME_OVER: "GAME_OVER"
       });
+      const FRICTION_STYLES = Object.freeze({
+        LOW: { label: "LOW", color: "#53d6d1", level: 1 },
+        MEDIUM: { label: "MED", color: "#f2c56b", level: 2 },
+        HIGH: { label: "HIGH", color: "#ff806f", level: 3 }
+      });
+      const CHAMBERS = [
+        { name: "NORTH SHELF", friction: "MEDIUM", vent: false },
+        { name: "BLACK SMOKER", friction: "LOW", vent: true },
+        { name: "VENT FIELD", friction: "HIGH", vent: true },
+        { name: "EAST RIFT", friction: "MEDIUM", vent: false },
+        { name: "SILT BASIN", friction: "LOW", vent: false },
+        { name: "OLD CALDERA", friction: "HIGH", vent: true },
+        { name: "MIDNIGHT WALL", friction: "MEDIUM", vent: false },
+        { name: "BRINE POOL", friction: "LOW", vent: true },
+        { name: "WESTERN LEDGE", friction: "HIGH", vent: false },
+        { name: "ASH GARDEN", friction: "MEDIUM", vent: true },
+        { name: "THE NARROWS", friction: "HIGH", vent: false },
+        { name: "TRENCH FLOOR", friction: "LOW", vent: true }
+      ];
 
       const gameState = {
         states: GAME_STATES,
@@ -68,15 +87,205 @@
       }
 
       function render() {
-        context.clearRect(0, 0, viewWidth, viewHeight);
-        context.fillStyle = "#10131c";
+        drawBackdrop();
+        drawHeader();
+        drawFrictionLegend();
+        drawChambers();
+      }
+
+      function drawBackdrop() {
+        const background = context.createLinearGradient(0, 0, 0, viewHeight);
+        background.addColorStop(0, "#071728");
+        background.addColorStop(0.58, "#0b2436");
+        background.addColorStop(1, "#07121e");
+        context.fillStyle = background;
         context.fillRect(0, 0, viewWidth, viewHeight);
 
-        context.fillStyle = "#f4f6fb";
-        context.textAlign = "center";
+        const glow = context.createRadialGradient(
+          viewWidth * 0.52, viewHeight * 0.68, 0,
+          viewWidth * 0.52, viewHeight * 0.68, viewWidth * 0.55
+        );
+        glow.addColorStop(0, "rgba(27, 119, 133, 0.19)");
+        glow.addColorStop(1, "rgba(7, 18, 30, 0)");
+        context.fillStyle = glow;
+        context.fillRect(0, 0, viewWidth, viewHeight);
+
+        context.fillStyle = "rgba(117, 200, 206, 0.34)";
+        for (let i = 0; i < 34; i += 1) {
+          const x = ((i * 97 + 31) % 997) / 997 * viewWidth;
+          const y = ((i * 61 + 17) % 683) / 683 * viewHeight;
+          const radius = i % 5 === 0 ? 1.5 : 0.8;
+          context.beginPath();
+          context.arc(x, y, radius, 0, Math.PI * 2);
+          context.fill();
+        }
+
+        context.fillStyle = "rgba(3, 10, 19, 0.46)";
+        context.beginPath();
+        context.moveTo(0, viewHeight * 0.75);
+        context.lineTo(viewWidth * 0.12, viewHeight * 0.72);
+        context.lineTo(viewWidth * 0.22, viewHeight * 0.79);
+        context.lineTo(viewWidth * 0.31, viewHeight * 0.73);
+        context.lineTo(viewWidth * 0.43, viewHeight * 0.81);
+        context.lineTo(viewWidth * 0.57, viewHeight * 0.74);
+        context.lineTo(viewWidth * 0.69, viewHeight * 0.8);
+        context.lineTo(viewWidth * 0.82, viewHeight * 0.72);
+        context.lineTo(viewWidth, viewHeight * 0.77);
+        context.lineTo(viewWidth, viewHeight);
+        context.lineTo(0, viewHeight);
+        context.closePath();
+        context.fill();
+      }
+
+      function drawHeader() {
+        context.textAlign = "left";
         context.textBaseline = "middle";
-        context.font = "600 28px system-ui, sans-serif";
-        context.fillText(gameState.current.replace("_", " "), viewWidth / 2, viewHeight / 2);
+        context.fillStyle = "#e7f5f7";
+        context.font = "700 18px system-ui, sans-serif";
+        context.fillText("ABYSSAL TRENCH", 28, 34);
+
+        context.fillStyle = "#8eabb9";
+        context.font = "12px system-ui, sans-serif";
+        context.fillText("HYDROTHERMAL VENT ZONE  /  CHAMBER MAP", 28, 56);
+
+        context.textAlign = "right";
+        context.fillStyle = "#9dd5d7";
+        context.font = "600 11px system-ui, sans-serif";
+        context.fillText("4,280 m  ·  HADAL", viewWidth - 28, 35);
+      }
+
+      function drawFrictionLegend() {
+        context.textAlign = "left";
+        context.textBaseline = "middle";
+        context.fillStyle = "#89a5b2";
+        context.font = "600 10px system-ui, sans-serif";
+        context.fillText("FLOOR FRICTION", 28, 89);
+
+        const entries = [
+          { key: "LOW", text: "SLICK" },
+          { key: "MEDIUM", text: "NORMAL" },
+          { key: "HIGH", text: "GRIPPY" }
+        ];
+        let x = 132;
+        for (const entry of entries) {
+          const style = FRICTION_STYLES[entry.key];
+          context.fillStyle = style.color;
+          context.beginPath();
+          context.arc(x, 89, 4, 0, Math.PI * 2);
+          context.fill();
+          context.fillStyle = "#c1d3d9";
+          context.font = "600 10px system-ui, sans-serif";
+          context.fillText(entry.text, x + 9, 89);
+          x += 87;
+        }
+      }
+
+      function drawChambers() {
+        const columns = viewWidth < 520 ? 2 : 4;
+        const rows = Math.ceil(CHAMBERS.length / columns);
+        const margin = 24;
+        const gap = 8;
+        const top = 116;
+        const bottom = 22;
+        const gridWidth = Math.max(0, viewWidth - margin * 2);
+        const gridHeight = Math.max(0, viewHeight - top - bottom);
+        const roomWidth = (gridWidth - gap * (columns - 1)) / columns;
+        const roomHeight = (gridHeight - gap * (rows - 1)) / rows;
+
+        CHAMBERS.forEach(function (chamber, index) {
+          const column = index % columns;
+          const row = Math.floor(index / columns);
+          const x = margin + column * (roomWidth + gap);
+          const y = top + row * (roomHeight + gap);
+          drawChamber(chamber, index, x, y, roomWidth, roomHeight);
+        });
+      }
+
+      function drawChamber(chamber, index, x, y, width, height) {
+        const style = FRICTION_STYLES[chamber.friction];
+        const radius = 8;
+        const panel = context.createLinearGradient(x, y, x, y + height);
+        panel.addColorStop(0, index % 2 === 0 ? "rgba(24, 55, 72, 0.91)" : "rgba(19, 48, 65, 0.91)");
+        panel.addColorStop(1, "rgba(9, 29, 43, 0.94)");
+
+        context.beginPath();
+        context.roundRect(x, y, width, height, radius);
+        context.fillStyle = panel;
+        context.fill();
+        context.strokeStyle = "rgba(121, 177, 188, 0.24)";
+        context.lineWidth = 1;
+        context.stroke();
+
+        context.textAlign = "left";
+        context.textBaseline = "middle";
+        context.fillStyle = "#d6e7ea";
+        context.font = "600 10px system-ui, sans-serif";
+        context.fillText(chamber.name, x + 10, y + 17, width - 20);
+
+        context.fillStyle = style.color;
+        context.beginPath();
+        context.arc(x + 13, y + 35, 3, 0, Math.PI * 2);
+        context.fill();
+        context.fillStyle = style.color;
+        context.font = "700 9px system-ui, sans-serif";
+        context.fillText(style.label + " FRICTION", x + 22, y + 35);
+
+        const meterX = x + 10;
+        const meterY = y + 47;
+        const meterWidth = Math.min(72, width * 0.58);
+        for (let i = 0; i < 3; i += 1) {
+          context.fillStyle = i < style.level ? style.color : "rgba(160, 188, 197, 0.17)";
+          context.fillRect(meterX + i * (meterWidth / 3 + 3), meterY, meterWidth / 3, 3);
+        }
+
+        context.strokeStyle = "rgba(123, 164, 173, 0.23)";
+        context.lineWidth = 1;
+        context.beginPath();
+        context.moveTo(x + 9, y + height - 11);
+        context.lineTo(x + width - 9, y + height - 11);
+        context.stroke();
+
+        if (chamber.vent) {
+          drawVent(x + width * 0.72, y + height - 11, Math.min(1, height / 105));
+        }
+      }
+
+      function drawVent(x, floorY, scale) {
+        context.save();
+        context.translate(x, floorY);
+        context.scale(scale, scale);
+
+        const plume = context.createRadialGradient(0, -30, 2, 0, -30, 22);
+        plume.addColorStop(0, "rgba(101, 238, 216, 0.45)");
+        plume.addColorStop(1, "rgba(101, 238, 216, 0)");
+        context.fillStyle = plume;
+        context.fillRect(-22, -52, 44, 44);
+
+        context.fillStyle = "rgba(94, 135, 139, 0.9)";
+        context.beginPath();
+        context.moveTo(-14, 0);
+        context.lineTo(-8, -9);
+        context.lineTo(-3, -6);
+        context.lineTo(1, -16);
+        context.lineTo(7, -7);
+        context.lineTo(12, -10);
+        context.lineTo(16, 0);
+        context.closePath();
+        context.fill();
+
+        context.strokeStyle = "rgba(124, 245, 220, 0.88)";
+        context.lineWidth = 2;
+        context.beginPath();
+        context.moveTo(1, -13);
+        context.bezierCurveTo(-3, -22, 6, -26, 2, -35);
+        context.stroke();
+
+        context.fillStyle = "rgba(124, 245, 220, 0.58)";
+        context.beginPath();
+        context.arc(-4, -26, 2, 0, Math.PI * 2);
+        context.arc(7, -39, 1.5, 0, Math.PI * 2);
+        context.fill();
+        context.restore();
       }
 
       function frame(timestamp) {
