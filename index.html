@@ -26,7 +26,7 @@
     </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="Game screen"></canvas>
+    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to select rooms, Space or Enter to toggle a room, and drag a bead to change friction."></canvas>
     <script>
       "use strict";
 
@@ -44,23 +44,25 @@
         HIGH: { label: "HIGH", color: "#ff806f", level: 3 }
       });
       const CHAMBERS = [
-        { name: "NORTH SHELF", friction: "MEDIUM", vent: false },
-        { name: "BLACK SMOKER", friction: "LOW", vent: true },
-        { name: "VENT FIELD", friction: "HIGH", vent: true },
-        { name: "EAST RIFT", friction: "MEDIUM", vent: false },
-        { name: "SILT BASIN", friction: "LOW", vent: false },
-        { name: "OLD CALDERA", friction: "HIGH", vent: true },
-        { name: "MIDNIGHT WALL", friction: "MEDIUM", vent: false },
-        { name: "BRINE POOL", friction: "LOW", vent: true },
-        { name: "WESTERN LEDGE", friction: "HIGH", vent: false },
-        { name: "ASH GARDEN", friction: "MEDIUM", vent: true },
-        { name: "THE NARROWS", friction: "HIGH", vent: false },
-        { name: "TRENCH FLOOR", friction: "LOW", vent: true }
+        { name: "NORTH SHELF", friction: "MEDIUM", vent: false, active: true },
+        { name: "BLACK SMOKER", friction: "LOW", vent: true, active: true },
+        { name: "VENT FIELD", friction: "HIGH", vent: true, active: true },
+        { name: "EAST RIFT", friction: "MEDIUM", vent: false, active: true },
+        { name: "SILT BASIN", friction: "LOW", vent: false, active: true },
+        { name: "OLD CALDERA", friction: "HIGH", vent: true, active: true },
+        { name: "MIDNIGHT WALL", friction: "MEDIUM", vent: false, active: true },
+        { name: "BRINE POOL", friction: "LOW", vent: true, active: true },
+        { name: "WESTERN LEDGE", friction: "HIGH", vent: false, active: true },
+        { name: "ASH GARDEN", friction: "MEDIUM", vent: true, active: true },
+        { name: "THE NARROWS", friction: "HIGH", vent: false, active: true },
+        { name: "TRENCH FLOOR", friction: "LOW", vent: true, active: true }
       ];
 
       const gameState = {
         states: GAME_STATES,
-        current: GAME_STATES.MENU
+        current: GAME_STATES.MENU,
+        chambers: CHAMBERS,
+        selectedChamber: 0
       };
       window.gameState = gameState;
 
@@ -70,6 +72,8 @@
       let previousTime = 0;
       let viewWidth = 0;
       let viewHeight = 0;
+      let draggedChamber = -1;
+      let activePointerId = null;
 
       function resizeCanvas() {
         const pixelRatio = window.devicePixelRatio || 1;
@@ -178,26 +182,37 @@
           context.fillText(entry.text, x + 9, 89);
           x += 87;
         }
+
+        context.textAlign = "left";
+        context.fillStyle = "#7895a2";
+        context.font = "600 9px system-ui, sans-serif";
+        context.fillText("MOVE  ARROWS / WASD     TOGGLE  SPACE / ENTER     DRAG BEAD  FRICTION", 28, viewHeight - 27);
+        context.fillText("SELECT A CHAMBER, THEN TOGGLE ITS ACTIVE STATE OR SLIDE ITS FRICTION BEAD.", 28, viewHeight - 13);
       }
 
-      function drawChambers() {
+      function getGridLayout() {
         const columns = viewWidth < 520 ? 2 : 4;
         const rows = Math.ceil(CHAMBERS.length / columns);
         const margin = 24;
         const gap = 8;
         const top = 116;
-        const bottom = 22;
+        const bottom = 44;
         const gridWidth = Math.max(0, viewWidth - margin * 2);
         const gridHeight = Math.max(0, viewHeight - top - bottom);
         const roomWidth = (gridWidth - gap * (columns - 1)) / columns;
         const roomHeight = (gridHeight - gap * (rows - 1)) / rows;
+        return { columns, rows, margin, gap, top, roomWidth, roomHeight };
+      }
+
+      function drawChambers() {
+        const layout = getGridLayout();
 
         CHAMBERS.forEach(function (chamber, index) {
-          const column = index % columns;
-          const row = Math.floor(index / columns);
-          const x = margin + column * (roomWidth + gap);
-          const y = top + row * (roomHeight + gap);
-          drawChamber(chamber, index, x, y, roomWidth, roomHeight);
+          const column = index % layout.columns;
+          const row = Math.floor(index / layout.columns);
+          const x = layout.margin + column * (layout.roomWidth + layout.gap);
+          const y = layout.top + row * (layout.roomHeight + layout.gap);
+          drawChamber(chamber, index, x, y, layout.roomWidth, layout.roomHeight);
         });
       }
 
@@ -212,31 +227,55 @@
         context.roundRect(x, y, width, height, radius);
         context.fillStyle = panel;
         context.fill();
-        context.strokeStyle = "rgba(121, 177, 188, 0.24)";
-        context.lineWidth = 1;
+        context.strokeStyle = index === gameState.selectedChamber
+          ? "#65d9d4"
+          : chamber.active ? "rgba(121, 177, 188, 0.24)" : "rgba(111, 130, 143, 0.2)";
+        context.lineWidth = index === gameState.selectedChamber ? 2 : 1;
         context.stroke();
 
         context.textAlign = "left";
         context.textBaseline = "middle";
-        context.fillStyle = "#d6e7ea";
+        context.fillStyle = chamber.active ? "#d6e7ea" : "#71838d";
         context.font = "600 10px system-ui, sans-serif";
         context.fillText(chamber.name, x + 10, y + 17, width - 20);
 
-        context.fillStyle = style.color;
+        context.fillStyle = chamber.active ? style.color : "#70818a";
         context.beginPath();
         context.arc(x + 13, y + 35, 3, 0, Math.PI * 2);
         context.fill();
-        context.fillStyle = style.color;
+        context.fillStyle = chamber.active ? style.color : "#82939b";
         context.font = "700 9px system-ui, sans-serif";
-        context.fillText(style.label + " FRICTION", x + 22, y + 35);
+        context.fillText(
+          chamber.active ? style.label + " FRICTION" : "SEALED",
+          x + 22,
+          y + 35
+        );
 
         const meterX = x + 10;
-        const meterY = y + 47;
-        const meterWidth = Math.min(72, width * 0.58);
+        const meterY = y + 49;
+        const meterWidth = Math.min(66, width - 36);
+        context.strokeStyle = "rgba(160, 188, 197, 0.45)";
+        context.lineWidth = 2;
+        context.beginPath();
+        context.moveTo(meterX, meterY);
+        context.lineTo(meterX + meterWidth, meterY);
+        context.stroke();
+
         for (let i = 0; i < 3; i += 1) {
-          context.fillStyle = i < style.level ? style.color : "rgba(160, 188, 197, 0.17)";
-          context.fillRect(meterX + i * (meterWidth / 3 + 3), meterY, meterWidth / 3, 3);
+          const tickX = meterX + i * (meterWidth / 2);
+          context.fillStyle = chamber.active ? style.color : "#70818a";
+          context.beginPath();
+          context.arc(tickX, meterY, 2, 0, Math.PI * 2);
+          context.fill();
         }
+        const beadX = meterX + (style.level - 1) * (meterWidth / 2);
+        context.fillStyle = chamber.active ? "#eaf7f7" : "#8a989d";
+        context.beginPath();
+        context.arc(beadX, meterY, 5, 0, Math.PI * 2);
+        context.fill();
+        context.strokeStyle = chamber.active ? style.color : "#70818a";
+        context.lineWidth = 1.5;
+        context.stroke();
 
         context.strokeStyle = "rgba(123, 164, 173, 0.23)";
         context.lineWidth = 1;
@@ -248,6 +287,109 @@
         if (chamber.vent) {
           drawVent(x + width * 0.72, y + height - 11, Math.min(1, height / 105));
         }
+      }
+
+      function selectChamberAt(x, y) {
+        const layout = getGridLayout();
+        for (let index = 0; index < CHAMBERS.length; index += 1) {
+          const column = index % layout.columns;
+          const row = Math.floor(index / layout.columns);
+          const roomX = layout.margin + column * (layout.roomWidth + layout.gap);
+          const roomY = layout.top + row * (layout.roomHeight + layout.gap);
+          if (x >= roomX && x <= roomX + layout.roomWidth &&
+              y >= roomY && y <= roomY + layout.roomHeight) {
+            return { index, x: roomX, y: roomY, width: layout.roomWidth, height: layout.roomHeight };
+          }
+        }
+        return null;
+      }
+
+      function setChamberFriction(index, pointerX, roomX, roomWidth) {
+        const meterX = roomX + 10;
+        const meterWidth = Math.min(66, roomWidth - 36);
+        const position = Math.max(0, Math.min(1, (pointerX - meterX) / meterWidth));
+        const level = Math.round(position * 2) + 1;
+        CHAMBERS[index].friction = ["LOW", "MEDIUM", "HIGH"][level - 1];
+      }
+
+      function moveSelectedChamber(key) {
+        const layout = getGridLayout();
+        const column = gameState.selectedChamber % layout.columns;
+        const row = Math.floor(gameState.selectedChamber / layout.columns);
+        let nextColumn = column;
+        let nextRow = row;
+
+        if (key === "arrowleft" || key === "a") nextColumn -= 1;
+        if (key === "arrowright" || key === "d") nextColumn += 1;
+        if (key === "arrowup" || key === "w") nextRow -= 1;
+        if (key === "arrowdown" || key === "s") nextRow += 1;
+
+        nextColumn = Math.max(0, Math.min(layout.columns - 1, nextColumn));
+        nextRow = Math.max(0, Math.min(layout.rows - 1, nextRow));
+        gameState.selectedChamber = Math.min(
+          CHAMBERS.length - 1,
+          nextRow * layout.columns + nextColumn
+        );
+      }
+
+      function handleKeyDown(event) {
+        const key = event.key.toLowerCase();
+        if (["arrowleft", "arrowright", "arrowup", "arrowdown", "w", "a", "s", "d"].includes(key)) {
+          event.preventDefault();
+          moveSelectedChamber(key);
+          return;
+        }
+        if ((key === " " || key === "enter") && !event.repeat) {
+          event.preventDefault();
+          const chamber = CHAMBERS[gameState.selectedChamber];
+          chamber.active = !chamber.active;
+        }
+      }
+
+      function getCanvasPosition(event) {
+        const bounds = canvas.getBoundingClientRect();
+        return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+      }
+
+      function handlePointerDown(event) {
+        const point = getCanvasPosition(event);
+        const room = selectChamberAt(point.x, point.y);
+        if (!room) return;
+
+        gameState.selectedChamber = room.index;
+        const beadY = room.y + 49;
+        const sliderLeft = room.x + 10;
+        const sliderWidth = Math.min(66, room.width - 36);
+        if (Math.abs(point.y - beadY) <= 12 &&
+            point.x >= sliderLeft - 8 &&
+            point.x <= sliderLeft + sliderWidth + 8) {
+          draggedChamber = room.index;
+          activePointerId = event.pointerId;
+          canvas.setPointerCapture(event.pointerId);
+          setChamberFriction(room.index, point.x, room.x, room.width);
+        }
+      }
+
+      function handlePointerMove(event) {
+        if (draggedChamber < 0 || event.pointerId !== activePointerId) return;
+        const point = getCanvasPosition(event);
+        const room = selectChamberAt(point.x, point.y);
+        if (room && room.index === draggedChamber) {
+          setChamberFriction(room.index, point.x, room.x, room.width);
+        } else {
+          const layout = getGridLayout();
+          const column = draggedChamber % layout.columns;
+          const row = Math.floor(draggedChamber / layout.columns);
+          const roomX = layout.margin + column * (layout.roomWidth + layout.gap);
+          const roomWidth = layout.roomWidth;
+          setChamberFriction(draggedChamber, point.x, roomX, roomWidth);
+        }
+      }
+
+      function handlePointerUp(event) {
+        if (event.pointerId !== activePointerId) return;
+        draggedChamber = -1;
+        activePointerId = null;
       }
 
       function drawVent(x, floorY, scale) {
@@ -307,6 +449,11 @@
       }
 
       window.addEventListener("resize", resizeCanvas);
+      window.addEventListener("keydown", handleKeyDown);
+      canvas.addEventListener("pointerdown", handlePointerDown);
+      canvas.addEventListener("pointermove", handlePointerMove);
+      canvas.addEventListener("pointerup", handlePointerUp);
+      canvas.addEventListener("pointercancel", handlePointerUp);
       document.addEventListener("visibilitychange", function () {
         if (!document.hidden) {
           previousTime = 0;
