@@ -26,7 +26,7 @@
     </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to select rooms. Space or Enter starts the 60-second ledger from the menu and toggles a room during play. Drag the friction bead to change friction or weighted abacus beads to adjust ballast. Zero-friction beads slide to a boundary or another bead; high-friction beads snap to slots. During play, leave the amber depth warning before that chamber column closes."></canvas>
+    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to move the rig between rooms, or click and drag the rig within a chamber. Space or Enter starts the 60-second ledger from the menu and toggles a room during play. Drag the friction bead to change friction or weighted abacus beads to adjust ballast. Zero-friction beads slide to a boundary or another bead; high-friction beads snap to slots. During play, leave the amber depth warning before that chamber column closes."></canvas>
     <script>
       "use strict";
 
@@ -186,6 +186,17 @@
         abacus: ABACUS_MODEL,
         ledger: ledgerState,
         hazard: hazardState,
+        playerRig: {
+          x: 0,
+          y: 0,
+          width: 12,
+          height: 7,
+          chamberIndex: 0,
+          lastSafeX: 0,
+          lastSafeY: 0,
+          collisionFlashSeconds: 0,
+          initialized: false
+        },
         gameOverReason: null,
         selectedChamber: 0
       };
@@ -200,6 +211,7 @@
       let draggedChamber = -1;
       let activePointerId = null;
       let draggedAbacusCounter = null;
+      let draggingPlayerRig = false;
 
       function resizeCanvas() {
         const pixelRatio = window.devicePixelRatio || 1;
@@ -209,6 +221,11 @@
         canvas.width = Math.round(viewWidth * pixelRatio);
         canvas.height = Math.round(viewHeight * pixelRatio);
         context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+        if (gameState.playerRig.initialized) {
+          clampPlayerRigToChamber();
+        } else {
+          placeRigInChamber(gameState.selectedChamber);
+        }
       }
 
       function getBeadSlotPosition(counter, beadIndex, active) {
@@ -291,6 +308,14 @@
           }
         }
 
+        if (gameState.playerRig.collisionFlashSeconds > 0) {
+          gameState.playerRig.collisionFlashSeconds = Math.max(
+            0,
+            gameState.playerRig.collisionFlashSeconds - deltaTime
+          );
+        }
+        resolvePlayerRigBeadCollisions();
+
         updateLedger(deltaTime);
         if (gameState.current === GAME_STATES.PLAYING) {
           updateHazard(deltaTime);
@@ -368,8 +393,8 @@
           hazardState.phaseRemainingSeconds = stepDuration - stepTime;
         }
 
-        if (hazardState.phase === "CRUSHING" &&
-            gameState.selectedChamber % columns === hazardState.column) {
+        const hazardBounds = getActiveHazardBounds();
+        if (hazardBounds && aabbIntersects(getPlayerRigBounds(), hazardBounds)) {
           finishLedger(GAME_STATES.GAME_OVER, "crushed");
         }
       }
@@ -559,6 +584,254 @@
         return { columns, rows, margin, gap, top, roomWidth, roomHeight };
       }
 
+      function getChamberBounds(index) {
+        const layout = getGridLayout();
+        const column = index % layout.columns;
+        const row = Math.floor(index / layout.columns);
+        return {
+          x: layout.margin + column * (layout.roomWidth + layout.gap),
+          y: layout.top + row * (layout.roomHeight + layout.gap),
+          width: layout.roomWidth,
+          height: layout.roomHeight
+        };
+      }
+
+      function aabbIntersects(first, second) {
+        return first.x < second.x + second.width &&
+          first.x + first.width > second.x &&
+          first.y < second.y + second.height &&
+          first.y + first.height > second.y;
+      }
+
+      function getChamberWallBounds(chamberBounds) {
+        const thickness = 6;
+        return [
+          { x: chamberBounds.x, y: chamberBounds.y, width: chamberBounds.width, height: thickness },
+          {
+            x: chamberBounds.x,
+            y: chamberBounds.y + chamberBounds.height - thickness,
+            width: chamberBounds.width,
+            height: thickness
+          },
+          { x: chamberBounds.x, y: chamberBounds.y, width: thickness, height: chamberBounds.height },
+          {
+            x: chamberBounds.x + chamberBounds.width - thickness,
+            y: chamberBounds.y,
+            width: thickness,
+            height: chamberBounds.height
+          }
+        ];
+      }
+
+      function rigOverlapsChamberWall(rigBounds, chamberBounds) {
+        return getChamberWallBounds(chamberBounds).some(function (wall) {
+          return aabbIntersects(rigBounds, wall);
+        });
+      }
+
+      function getPlayerRigBounds() {
+        const rig = gameState.playerRig;
+        return { x: rig.x, y: rig.y, width: rig.width, height: rig.height };
+      }
+
+      function getActiveHazardBounds() {
+        if (gameState.current !== GAME_STATES.PLAYING ||
+            hazardState.phase !== "CRUSHING" ||
+            hazardState.column < 0) {
+          return null;
+        }
+
+        const layout = getGridLayout();
+        const x = layout.margin + hazardState.column * (layout.roomWidth + layout.gap);
+        const bottom = layout.top + layout.rows * layout.roomHeight +
+          (layout.rows - 1) * layout.gap;
+        return {
+          x,
+          y: layout.top,
+          width: layout.roomWidth,
+          height: bottom - layout.top
+        };
+      }
+
+      function clampRigPosition(centerX, centerY, bounds) {
+        const rig = gameState.playerRig;
+        const padding = 6;
+        const minX = bounds.x + padding + rig.width / 2;
+        const maxX = bounds.x + bounds.width - padding - rig.width / 2;
+        const minY = bounds.y + padding + rig.height / 2;
+        const maxY = bounds.y + bounds.height - padding - rig.height / 2;
+        return {
+          x: Math.max(minX, Math.min(maxX, centerX)) - rig.width / 2,
+          y: Math.max(minY, Math.min(maxY, centerY)) - rig.height / 2
+        };
+      }
+
+      function getBeadRadius(track) {
+        return Math.min(2.5, Math.max(1.7, track.width / 11));
+      }
+
+      function rigOverlapsBead(rigBounds, chamberIndex) {
+        const room = getChamberBounds(chamberIndex);
+        const node = ABACUS_MODEL.nodes[chamberIndex];
+        for (let rodIndex = 0; rodIndex < node.rods.length; rodIndex += 1) {
+          const rod = node.rods[rodIndex];
+          for (let counterIndex = 0; counterIndex < rod.beadCounters.length; counterIndex += 1) {
+            const track = getCounterTrack(
+              room.x, room.y, room.width, room.height, rodIndex, counterIndex
+            );
+            const radius = getBeadRadius(track);
+            for (const bead of rod.beadCounters[counterIndex].beads) {
+              const beadX = track.x + bead.position * track.width;
+              const beadBounds = {
+                x: beadX - radius,
+                y: track.y - radius,
+                width: radius * 2,
+                height: radius * 2
+              };
+              if (aabbIntersects(rigBounds, beadBounds)) return true;
+            }
+          }
+        }
+        return false;
+      }
+
+      function findSafeRigPosition(index, preferredX, preferredY) {
+        const bounds = getChamberBounds(index);
+        const candidates = [
+          [preferredX, preferredY],
+          [bounds.x + bounds.width / 2, bounds.y + 55],
+          [bounds.x + bounds.width * 0.25, bounds.y + 55],
+          [bounds.x + bounds.width * 0.75, bounds.y + 55],
+          [bounds.x + bounds.width / 2, bounds.y + 45]
+        ];
+
+        for (const candidate of candidates) {
+          const position = clampRigPosition(candidate[0], candidate[1], bounds);
+          const rect = {
+            x: position.x,
+            y: position.y,
+            width: gameState.playerRig.width,
+            height: gameState.playerRig.height
+          };
+          if (!rigOverlapsBead(rect, index)) return position;
+        }
+        return null;
+      }
+
+      function movePlayerRigTo(centerX, centerY, chamberIndex) {
+        if (isChamberClosed(chamberIndex)) return false;
+        const bounds = getChamberBounds(chamberIndex);
+        const requestedBounds = {
+          x: centerX - gameState.playerRig.width / 2,
+          y: centerY - gameState.playerRig.height / 2,
+          width: gameState.playerRig.width,
+          height: gameState.playerRig.height
+        };
+        const position = clampRigPosition(centerX, centerY, bounds);
+        if (rigOverlapsChamberWall(requestedBounds, bounds)) {
+          gameState.playerRig.collisionFlashSeconds = 0.15;
+        }
+        const rect = {
+          x: position.x,
+          y: position.y,
+          width: gameState.playerRig.width,
+          height: gameState.playerRig.height
+        };
+        const hazardBounds = getActiveHazardBounds();
+        if (rigOverlapsBead(rect, chamberIndex) ||
+            (hazardBounds && aabbIntersects(rect, hazardBounds))) {
+          gameState.playerRig.collisionFlashSeconds = 0.25;
+          return false;
+        }
+
+        const rig = gameState.playerRig;
+        rig.x = position.x;
+        rig.y = position.y;
+        rig.chamberIndex = chamberIndex;
+        rig.lastSafeX = position.x;
+        rig.lastSafeY = position.y;
+        rig.initialized = true;
+        gameState.selectedChamber = chamberIndex;
+        return true;
+      }
+
+      function placeRigInChamber(index) {
+        if (isChamberClosed(index)) return false;
+        const bounds = getChamberBounds(index);
+        const position = findSafeRigPosition(
+          index,
+          bounds.x + bounds.width / 2,
+          bounds.y + 55
+        );
+        if (!position) return false;
+
+        const rig = gameState.playerRig;
+        rig.x = position.x;
+        rig.y = position.y;
+        rig.chamberIndex = index;
+        rig.lastSafeX = rig.x;
+        rig.lastSafeY = rig.y;
+        rig.initialized = true;
+        gameState.selectedChamber = index;
+        return true;
+      }
+
+      function clampPlayerRigToChamber() {
+        const rig = gameState.playerRig;
+        const bounds = getChamberBounds(gameState.selectedChamber);
+        const position = clampRigPosition(
+          rig.x + rig.width / 2,
+          rig.y + rig.height / 2,
+          bounds
+        );
+        const safePosition = findSafeRigPosition(
+          gameState.selectedChamber,
+          position.x + rig.width / 2,
+          position.y + rig.height / 2
+        );
+        if (safePosition) {
+          rig.x = safePosition.x;
+          rig.y = safePosition.y;
+          rig.lastSafeX = rig.x;
+          rig.lastSafeY = rig.y;
+        }
+        rig.chamberIndex = gameState.selectedChamber;
+      }
+
+      function resolvePlayerRigBeadCollisions() {
+        const rig = gameState.playerRig;
+        if (!rigOverlapsBead(getPlayerRigBounds(), rig.chamberIndex)) {
+          rig.lastSafeX = rig.x;
+          rig.lastSafeY = rig.y;
+          return;
+        }
+
+        rig.collisionFlashSeconds = 0.25;
+        const lastSafe = {
+          x: rig.lastSafeX,
+          y: rig.lastSafeY,
+          width: rig.width,
+          height: rig.height
+        };
+        if (!rigOverlapsBead(lastSafe, rig.chamberIndex)) {
+          rig.x = lastSafe.x;
+          rig.y = lastSafe.y;
+          return;
+        }
+
+        const safePosition = findSafeRigPosition(
+          rig.chamberIndex,
+          rig.x + rig.width / 2,
+          getChamberBounds(rig.chamberIndex).y + 45
+        );
+        if (safePosition) {
+          rig.x = safePosition.x;
+          rig.y = safePosition.y;
+          rig.lastSafeX = rig.x;
+          rig.lastSafeY = rig.y;
+        }
+      }
+
       function drawChambers() {
         const layout = getGridLayout();
 
@@ -645,6 +918,38 @@
 
         drawAbacusRods(ABACUS_MODEL.nodes[index], x, y, width, height, chamber.active);
         drawHazardOverlay(index, x, y, width, height);
+        if (gameState.playerRig.chamberIndex === index) {
+          drawPlayerRig();
+        }
+      }
+
+      function drawPlayerRig() {
+        const rig = gameState.playerRig;
+        const collided = rig.collisionFlashSeconds > 0;
+        const bodyColor = collided ? "#ff8175" : "#e4d59b";
+        context.save();
+        context.shadowColor = collided ? "rgba(255, 104, 93, 0.75)" : "rgba(124, 245, 220, 0.65)";
+        context.shadowBlur = 7;
+        context.fillStyle = bodyColor;
+        context.beginPath();
+        context.roundRect(rig.x, rig.y, rig.width, rig.height, rig.height / 2);
+        context.fill();
+        context.shadowBlur = 0;
+        context.strokeStyle = "#f4f4db";
+        context.lineWidth = 0.8;
+        context.stroke();
+        context.fillStyle = "#29465a";
+        context.beginPath();
+        context.arc(rig.x + rig.width * 0.68, rig.y + rig.height / 2, 1.5, 0, Math.PI * 2);
+        context.fill();
+        context.fillStyle = bodyColor;
+        context.beginPath();
+        context.moveTo(rig.x + 2, rig.y + rig.height * 0.25);
+        context.lineTo(rig.x, rig.y + rig.height / 2);
+        context.lineTo(rig.x + 3, rig.y + rig.height * 0.8);
+        context.closePath();
+        context.fill();
+        context.restore();
       }
 
       function getChamberHazardPhase(index) {
@@ -731,7 +1036,7 @@
 
             counter.beads.forEach(function (bead) {
               const beadX = track.x + bead.position * track.width;
-              const beadRadius = Math.min(2.5, Math.max(1.7, track.width / 11));
+              const beadRadius = getBeadRadius(track);
               context.fillStyle = bead.active
                 ? (counterIndex === 0 ? "#f2c56b" : "#65d9d4")
                 : roomActive ? "#728995" : "#53636c";
@@ -859,8 +1164,8 @@
           CHAMBERS.length - 1,
           nextRow * layout.columns + nextColumn
         );
-        if (!isChamberClosed(nextChamber)) {
-          gameState.selectedChamber = nextChamber;
+        if (nextChamber !== gameState.selectedChamber) {
+          placeRigInChamber(nextChamber);
         }
       }
 
@@ -903,7 +1208,7 @@
         const room = selectChamberAt(point.x, point.y);
         if (!room || isChamberClosed(room.index)) return;
 
-        gameState.selectedChamber = room.index;
+        if (!placeRigInChamber(room.index)) return;
         const beadY = room.y + 49;
         const sliderLeft = room.x + 10;
         const sliderWidth = Math.min(66, room.width - 36);
@@ -928,13 +1233,23 @@
             abacusHit.track,
             CHAMBERS[abacusHit.chamberIndex]
           );
+          return;
         }
+
+        draggingPlayerRig = true;
+        activePointerId = event.pointerId;
+        canvas.setPointerCapture(event.pointerId);
+        movePlayerRigTo(point.x, point.y, room.index);
       }
 
       function handlePointerMove(event) {
         if (ledgerState.locked) return;
         if (event.pointerId !== activePointerId) return;
         const point = getCanvasPosition(event);
+        if (draggingPlayerRig) {
+          movePlayerRigTo(point.x, point.y, gameState.playerRig.chamberIndex);
+          return;
+        }
         if (draggedAbacusCounter) {
           if (isChamberClosed(draggedAbacusCounter.chamberIndex)) return;
           setBeadCounterCount(
@@ -964,6 +1279,7 @@
         if (event.pointerId !== activePointerId) return;
         draggedChamber = -1;
         draggedAbacusCounter = null;
+        draggingPlayerRig = false;
         activePointerId = null;
       }
 
