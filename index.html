@@ -26,12 +26,13 @@
     </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to select rooms, Space or Enter to toggle a room, drag the friction bead to change friction, or drag weighted abacus beads to adjust ballast. Zero-friction beads slide to a boundary or another bead; high-friction beads snap to slots."></canvas>
+    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to select rooms. Space or Enter starts the 60-second ledger from the menu and toggles a room during play. Drag the friction bead to change friction or weighted abacus beads to adjust ballast. Zero-friction beads slide to a boundary or another bead; high-friction beads snap to slots."></canvas>
     <script>
       "use strict";
 
       const FIXED_DELTA = 1 / 60;
       const MAX_FRAME_DELTA = 0.25;
+      const LEDGER_DURATION_SECONDS = 60;
       const GAME_STATES = Object.freeze({
         MENU: "MENU",
         PLAYING: "PLAYING",
@@ -159,12 +160,18 @@
       }
 
       const ABACUS_MODEL = createAbacusModel();
+      const ledgerState = {
+        durationSeconds: LEDGER_DURATION_SECONDS,
+        remainingSeconds: LEDGER_DURATION_SECONDS,
+        locked: false
+      };
 
       const gameState = {
         states: GAME_STATES,
         current: GAME_STATES.MENU,
         chambers: CHAMBERS,
         abacus: ABACUS_MODEL,
+        ledger: ledgerState,
         selectedChamber: 0
       };
       window.gameState = gameState;
@@ -233,6 +240,8 @@
       }
 
       function update(deltaTime) {
+        if (ledgerState.locked) return;
+
         for (const node of ABACUS_MODEL.nodes) {
           const friction = CHAMBERS[node.chamberIndex].friction;
           for (const rod of node.rods) {
@@ -266,12 +275,55 @@
             }
           }
         }
+
+        updateLedger(deltaTime);
+      }
+
+      function isLedgerSolved() {
+        return ABACUS_COLUMNS.every(function (column) {
+          return ABACUS_MODEL.currentColumnSums[column.id] ===
+            ABACUS_MODEL.targetColumnSums[column.id];
+        });
+      }
+
+      function finishLedger(state) {
+        ledgerState.locked = true;
+        gameState.current = state;
+        for (const node of ABACUS_MODEL.nodes) {
+          for (const rod of node.rods) {
+            for (const counter of rod.beadCounters) {
+              for (const bead of counter.beads) {
+                bead.velocity = 0;
+                bead.targetPosition = bead.position;
+              }
+            }
+          }
+        }
+      }
+
+      function updateLedger(deltaTime) {
+        if (gameState.current !== GAME_STATES.PLAYING || ledgerState.locked) return;
+
+        recalculateAbacusSums(ABACUS_MODEL);
+        if (isLedgerSolved()) {
+          finishLedger(GAME_STATES.LEVEL_CLEAR);
+          return;
+        }
+
+        ledgerState.remainingSeconds = Math.max(
+          0,
+          ledgerState.remainingSeconds - deltaTime
+        );
+        if (ledgerState.remainingSeconds === 0) {
+          finishLedger(GAME_STATES.GAME_OVER);
+        }
       }
 
       function render() {
         drawBackdrop();
         drawHeader();
         drawFrictionLegend();
+        drawLedger();
         drawChambers();
       }
 
@@ -331,9 +383,56 @@
         context.fillText("HYDROTHERMAL VENT ZONE  /  CHAMBER MAP", 28, 56);
 
         context.textAlign = "right";
-        context.fillStyle = "#9dd5d7";
-        context.font = "600 11px system-ui, sans-serif";
-        context.fillText("4,280 m  ·  HADAL", viewWidth - 28, 35);
+        context.fillStyle = gameState.current === GAME_STATES.LEVEL_CLEAR
+          ? "#8de3be"
+          : gameState.current === GAME_STATES.GAME_OVER
+            ? "#ff806f"
+            : ledgerState.remainingSeconds <= 10 && gameState.current === GAME_STATES.PLAYING
+              ? "#ff806f"
+              : "#9dd5d7";
+        context.font = "600 10px system-ui, sans-serif";
+        context.fillText(getLedgerStatusText(), viewWidth - 28, 35);
+
+        context.fillStyle = "#7895a2";
+        context.font = "9px system-ui, sans-serif";
+        context.fillText("4,280 m  ·  HADAL", viewWidth - 28, 56);
+      }
+
+      function getLedgerStatusText() {
+        if (gameState.current === GAME_STATES.MENU) {
+          return "READY  " + formatLedgerTime(ledgerState.remainingSeconds) + "  ·  SPACE TO START";
+        }
+        if (gameState.current === GAME_STATES.LEVEL_CLEAR) return "LEDGER LOCKED  ·  CLEAR";
+        if (gameState.current === GAME_STATES.GAME_OVER) return "LEDGER LOCKED  ·  EXPIRED";
+        return "LEDGER  " + formatLedgerTime(ledgerState.remainingSeconds);
+      }
+
+      function formatLedgerTime(seconds) {
+        const totalSeconds = Math.max(0, Math.ceil(seconds));
+        const minutes = Math.floor(totalSeconds / 60);
+        const remaining = totalSeconds % 60;
+        return String(minutes).padStart(2, "0") + ":" + String(remaining).padStart(2, "0");
+      }
+
+      function drawLedger() {
+        const cellWidth = (viewWidth - 48) / ABACUS_COLUMNS.length;
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+        context.font = viewWidth < 520
+          ? "600 7px system-ui, sans-serif"
+          : "600 9px system-ui, sans-serif";
+
+        ABACUS_COLUMNS.forEach(function (column, index) {
+          const current = ABACUS_MODEL.currentColumnSums[column.id];
+          const target = ABACUS_MODEL.targetColumnSums[column.id];
+          context.fillStyle = current === target ? "#8de3be" : "#91aab4";
+          const label = ["1s", "10s", "100s", "1k"][index];
+          context.fillText(
+            label + "  " + current + " / " + target,
+            24 + cellWidth * (index + 0.5),
+            106
+          );
+        });
       }
 
       function drawFrictionLegend() {
@@ -366,10 +465,15 @@
         context.font = viewWidth < 520
           ? "600 8px system-ui, sans-serif"
           : "600 9px system-ui, sans-serif";
+        const actionHint = gameState.current === GAME_STATES.MENU
+          ? "SPACE / ENTER START"
+          : gameState.current === GAME_STATES.PLAYING
+            ? "SPACE / ENTER TOGGLE"
+            : "LEDGER LOCKED";
         context.fillText(
           viewWidth < 520
-            ? "MOVE: ARROWS / WASD   TOGGLE: SPACE / ENTER"
-            : "MOVE  ARROWS / WASD     TOGGLE  SPACE / ENTER     DRAG BEADS TO ADJUST BALLAST",
+            ? "MOVE: ARROWS / WASD   " + actionHint
+            : "MOVE  ARROWS / WASD     " + actionHint + "     DRAG BEADS TO ADJUST BALLAST",
           28,
           viewHeight - 27
         );
@@ -643,6 +747,8 @@
 
       function handleKeyDown(event) {
         const key = event.key.toLowerCase();
+        if (ledgerState.locked) return;
+
         if (["arrowleft", "arrowright", "arrowup", "arrowdown", "w", "a", "s", "d"].includes(key)) {
           event.preventDefault();
           moveSelectedChamber(key);
@@ -650,8 +756,13 @@
         }
         if ((key === " " || key === "enter") && !event.repeat) {
           event.preventDefault();
-          const chamber = CHAMBERS[gameState.selectedChamber];
-          chamber.active = !chamber.active;
+          if (gameState.current === GAME_STATES.MENU) {
+            ledgerState.remainingSeconds = ledgerState.durationSeconds;
+            gameState.current = GAME_STATES.PLAYING;
+          } else if (gameState.current === GAME_STATES.PLAYING) {
+            const chamber = CHAMBERS[gameState.selectedChamber];
+            chamber.active = !chamber.active;
+          }
         }
       }
 
@@ -661,6 +772,7 @@
       }
 
       function handlePointerDown(event) {
+        if (ledgerState.locked) return;
         const point = getCanvasPosition(event);
         const room = selectChamberAt(point.x, point.y);
         if (!room) return;
@@ -694,6 +806,7 @@
       }
 
       function handlePointerMove(event) {
+        if (ledgerState.locked) return;
         if (event.pointerId !== activePointerId) return;
         const point = getCanvasPosition(event);
         if (draggedAbacusCounter) {
