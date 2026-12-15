@@ -481,6 +481,7 @@
       function render() {
         drawBackdrop();
         drawHeader();
+        drawLedgerProgress();
         drawFrictionLegend();
         drawLedger();
         drawChambers();
@@ -557,6 +558,40 @@
         context.fillText("4,280 m  ·  HADAL", viewWidth - 28, 56);
       }
 
+      function drawLedgerProgress() {
+        const x = 28;
+        const y = 73;
+        const labelWidth = 56;
+        const width = Math.max(0, viewWidth - 56 - labelWidth - 8);
+        const height = 4;
+        const ratio = ledgerState.locked
+          ? 1
+          : Math.max(0, Math.min(
+            1,
+            1 - ledgerState.remainingSeconds / ledgerState.durationSeconds
+          ));
+        const color = gameState.current === GAME_STATES.LEVEL_CLEAR
+          ? "#8de3be"
+          : gameState.current === GAME_STATES.GAME_OVER
+            ? "#ff746e"
+            : "#65d9d4";
+
+        context.textAlign = "left";
+        context.textBaseline = "middle";
+        context.fillStyle = "#7895a2";
+        context.font = "700 7px system-ui, sans-serif";
+        context.fillText("LEDGER LOCK", x, y);
+
+        context.fillStyle = "rgba(141, 174, 183, 0.2)";
+        context.beginPath();
+        context.roundRect(x + labelWidth, y - height / 2, width, height, 2);
+        context.fill();
+        context.fillStyle = color;
+        context.beginPath();
+        context.roundRect(x + labelWidth, y - height / 2, width * ratio, height, 2);
+        context.fill();
+      }
+
       function getLedgerStatusText() {
         if (gameState.current === GAME_STATES.MENU) {
           return "READY  " + formatLedgerTime(ledgerState.remainingSeconds) + "  ·  SPACE TO START";
@@ -579,7 +614,6 @@
 
       function drawLedger() {
         const cellWidth = (viewWidth - 48) / ABACUS_COLUMNS.length;
-        context.textAlign = "center";
         context.textBaseline = "middle";
         context.font = viewWidth < 520
           ? "600 7px system-ui, sans-serif"
@@ -588,13 +622,52 @@
         ABACUS_COLUMNS.forEach(function (column, index) {
           const current = ABACUS_MODEL.currentColumnSums[column.id];
           const target = ABACUS_MODEL.targetColumnSums[column.id];
-          context.fillStyle = current === target ? "#8de3be" : "#91aab4";
+          const centerX = 24 + cellWidth * (index + 0.5);
           const label = ["1s", "10s", "100s", "1k"][index];
-          context.fillText(
-            label + "  " + current + " / " + target,
-            24 + cellWidth * (index + 0.5),
-            106
-          );
+          context.textAlign = "center";
+          context.fillStyle = "#91aab4";
+          context.font = "600 7px system-ui, sans-serif";
+          context.fillText(label, centerX, 97);
+
+          context.font = viewWidth < 520
+            ? "600 7px system-ui, sans-serif"
+            : "600 9px system-ui, sans-serif";
+          const currentText = String(current);
+          const separator = " / ";
+          const targetText = String(target);
+          const readoutWidth = context.measureText(currentText + separator + targetText).width;
+          let textX = centerX - readoutWidth / 2;
+          context.textAlign = "left";
+          context.fillStyle = current === target
+            ? "#8de3be"
+            : current > target ? "#ffb17a" : "#e0edef";
+          context.fillText(currentText, textX, 107);
+          textX += context.measureText(currentText).width;
+          context.fillStyle = "#7895a2";
+          context.fillText(separator, textX, 107);
+          textX += context.measureText(separator).width;
+          context.fillStyle = "#f2c56b";
+          context.fillText(targetText, textX, 107);
+
+          const trackWidth = Math.max(12, Math.min(cellWidth - 20, 120));
+          const trackX = centerX - trackWidth / 2;
+          const trackY = 117;
+          const trackHeight = 3;
+          const maxSum = ABACUS_MODEL.nodes.length * 9 * column.placeValue;
+          const currentRatio = Math.max(0, Math.min(1, current / maxSum));
+          const targetRatio = Math.max(0, Math.min(1, target / maxSum));
+          context.fillStyle = "rgba(141, 174, 183, 0.19)";
+          context.beginPath();
+          context.roundRect(trackX, trackY, trackWidth, trackHeight, 2);
+          context.fill();
+          context.fillStyle = current === target
+            ? "#8de3be"
+            : current > target ? "#ff806f" : "#53d6d1";
+          context.beginPath();
+          context.roundRect(trackX, trackY, trackWidth * currentRatio, trackHeight, 2);
+          context.fill();
+          context.fillStyle = "#f2c56b";
+          context.fillRect(trackX + trackWidth * targetRatio - 1, trackY - 2, 2, trackHeight + 4);
         });
       }
 
@@ -661,7 +734,7 @@
         const rows = Math.ceil(CHAMBERS.length / columns);
         const margin = 24;
         const gap = 8;
-        const topMargin = 116;
+        const topMargin = 132;
         const bottom = 44;
         const gridWidth = Math.max(0, viewWidth - margin * 2);
         const gridHeight = Math.max(0, viewHeight - topMargin - bottom);
@@ -957,17 +1030,7 @@
         context.font = "600 10px system-ui, sans-serif";
         context.fillText(chamber.name, x + 10, y + 17, width - 20);
 
-        context.fillStyle = chamber.active ? style.color : "#70818a";
-        context.beginPath();
-        context.arc(x + 13, y + 35, 3, 0, Math.PI * 2);
-        context.fill();
-        context.fillStyle = chamber.active ? style.color : "#82939b";
-        context.font = "700 9px system-ui, sans-serif";
-        context.fillText(
-          chamber.active ? style.label + " FRICTION" : "SEALED",
-          x + 22,
-          y + 35
-        );
+        drawFrictionBadge(chamber, style, x + 8, y + 27);
 
         const meterX = x + 10;
         const meterY = y + 49;
@@ -1011,6 +1074,35 @@
         if (gameState.playerRig.chamberIndex === index) {
           drawPlayerRig();
         }
+      }
+
+      function drawFrictionBadge(chamber, style, x, y) {
+        const label = chamber.active ? style.label + " FRICTION" : "SEALED";
+        const width = chamber.active
+          ? Math.max(62, context.measureText(label).width + 20)
+          : 52;
+        const height = 16;
+        context.save();
+        context.fillStyle = chamber.active ? style.color : "#82939b";
+        context.globalAlpha = 0.12;
+        context.beginPath();
+        context.roundRect(x, y, width, height, 6);
+        context.fill();
+        context.globalAlpha = 0.55;
+        context.strokeStyle = chamber.active ? style.color : "#82939b";
+        context.lineWidth = 0.7;
+        context.stroke();
+        context.globalAlpha = 1;
+        context.fillStyle = chamber.active ? style.color : "#82939b";
+        context.beginPath();
+        context.arc(x + 7, y + height / 2, 2, 0, Math.PI * 2);
+        context.fill();
+        context.fillStyle = chamber.active ? "#d6e7ea" : "#82939b";
+        context.font = "700 8px system-ui, sans-serif";
+        context.textAlign = "left";
+        context.textBaseline = "middle";
+        context.fillText(label, x + 13, y + height / 2);
+        context.restore();
       }
 
       function drawPlayerRig() {
