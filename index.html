@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Canvas Game</title>
+    <title>Abyssal Mastery</title>
     <style>
       * {
         box-sizing: border-box;
@@ -26,20 +26,21 @@
     </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="Level 4, a four-node abacus puzzle. Use arrow keys or WASD to move between chambers, or click and drag the rig. Space or Enter starts the 90-second ledger and toggles a chamber during play. Drag weighted abacus beads to match each place-value target. Adjust room friction manually; all rooms switch every 30 seconds. Avoid the dual depth gradients that close both central routes after the initial grace period."></canvas>
+    <canvas id="game-canvas" aria-label="Level 5, Abyssal Mastery. Use arrow keys or WASD to move between four chambers, or click and drag the rig. Space or Enter starts the 60-second ledger and toggles a chamber during play. Drag weighted abacus beads to match each place-value target. Friction alternates between high for 3 seconds and zero for 7 seconds. Two opposing crushing depth fronts sweep the chambers after a 3-second grace period, with 2-second warnings and closures."></canvas>
     <script>
       "use strict";
 
       const FIXED_DELTA = 1 / 60;
       const MAX_FRAME_DELTA = 0.25;
-      const LEDGER_DURATION_SECONDS = 90;
+      const LEDGER_DURATION_SECONDS = 60;
       const DEPTH_HAZARDS_ENABLED = true;
       const FRICTION_MANUAL_CONTROL_ENABLED = true;
-      const FRICTION_CYCLE_SECONDS = 30;
-      const HAZARD_INITIAL_DELAY_SECONDS = 6;
-      const HAZARD_WARNING_SECONDS = 4;
+      const FRICTION_HIGH_SECONDS = 3;
+      const FRICTION_ZERO_SECONDS = 7;
+      const FRICTION_CYCLE_SECONDS = FRICTION_HIGH_SECONDS + FRICTION_ZERO_SECONDS;
+      const HAZARD_INITIAL_DELAY_SECONDS = 3;
+      const HAZARD_WARNING_SECONDS = 2;
       const HAZARD_CLOSED_SECONDS = 2;
-      const HAZARD_RECOVERY_SECONDS = 6;
       const GAME_STATES = Object.freeze({
         MENU: "MENU",
         PLAYING: "PLAYING",
@@ -164,10 +165,25 @@
         initialDelaySeconds: HAZARD_INITIAL_DELAY_SECONDS,
         warningSeconds: HAZARD_WARNING_SECONDS,
         closedSeconds: HAZARD_CLOSED_SECONDS,
-        recoverySeconds: HAZARD_RECOVERY_SECONDS,
         phase: "IDLE",
         phaseRemainingSeconds: 0,
-        chamberIndices: [1, 2]
+        chamberIndices: [],
+        fronts: [
+          {
+            direction: 1,
+            startOffsetSeconds: 0,
+            chamberIndex: -1,
+            phase: "IDLE",
+            phaseRemainingSeconds: 0
+          },
+          {
+            direction: -1,
+            startOffsetSeconds: 0,
+            chamberIndex: -1,
+            phase: "IDLE",
+            phaseRemainingSeconds: 0
+          }
+        ]
       };
       const frictionCycleState = {
         elapsedSeconds: 0,
@@ -328,17 +344,81 @@
         }
       }
 
+      function updateHazardFronts() {
+        const stepDuration = hazardState.warningSeconds + hazardState.closedSeconds;
+        const sweepSteps = Math.max(1, 2 * (CHAMBERS.length - 1));
+        const sweepDuration = sweepSteps * stepDuration;
+
+        hazardState.fronts.forEach(function (front) {
+          const elapsed = hazardState.elapsedSeconds -
+            hazardState.initialDelaySeconds -
+            front.startOffsetSeconds;
+          if (elapsed < 0) {
+            front.chamberIndex = -1;
+            front.phase = "IDLE";
+            front.phaseRemainingSeconds = 0;
+            return;
+          }
+
+          const sweepTime = elapsed % sweepDuration;
+          const step = Math.floor(sweepTime / stepDuration);
+          const stepTime = sweepTime % stepDuration;
+          const routeIndex = step < CHAMBERS.length
+            ? step
+            : sweepSteps - step;
+          front.chamberIndex = front.direction > 0
+            ? routeIndex
+            : CHAMBERS.length - 1 - routeIndex;
+
+          if (stepTime < hazardState.warningSeconds) {
+            front.phase = "WARNING";
+            front.phaseRemainingSeconds = hazardState.warningSeconds - stepTime;
+          } else {
+            front.phase = "CRUSHING";
+            front.phaseRemainingSeconds = stepDuration - stepTime;
+          }
+        });
+
+        hazardState.chamberIndices = Array.from(new Set(
+          hazardState.fronts
+            .filter(function (front) {
+              return front.phase === "WARNING" || front.phase === "CRUSHING";
+            })
+            .map(function (front) {
+              return front.chamberIndex;
+            })
+        ));
+        const crushingFront = hazardState.fronts.find(function (front) {
+          return front.phase === "CRUSHING";
+        });
+        const warningFront = hazardState.fronts.find(function (front) {
+          return front.phase === "WARNING";
+        });
+        const activeFront = crushingFront || warningFront;
+        hazardState.phase = activeFront ? activeFront.phase : "IDLE";
+        hazardState.phaseRemainingSeconds = activeFront
+          ? activeFront.phaseRemainingSeconds
+          : 0;
+      }
+
       function updateFrictionCycle(deltaTime) {
         if (ledgerState.locked) return;
 
         frictionCycleState.elapsedSeconds += deltaTime;
-        const cycleIndex = Math.floor(
-          frictionCycleState.elapsedSeconds / frictionCycleState.intervalSeconds
-        );
-        const friction = cycleIndex % 2 === 0 ? "HIGH" : "ZERO";
+        const cycleTime = frictionCycleState.elapsedSeconds %
+          frictionCycleState.intervalSeconds;
+        const friction = cycleTime < FRICTION_HIGH_SECONDS ? "HIGH" : "ZERO";
         if (friction !== frictionCycleState.currentFriction) {
           setSharedFriction(friction);
         }
+      }
+
+      function getFrictionSecondsUntilSwitch() {
+        const cycleTime = frictionCycleState.elapsedSeconds %
+          frictionCycleState.intervalSeconds;
+        return cycleTime < FRICTION_HIGH_SECONDS
+          ? FRICTION_HIGH_SECONDS - cycleTime
+          : frictionCycleState.intervalSeconds - cycleTime;
       }
 
       function isLedgerSolved() {
@@ -388,28 +468,7 @@
             ledgerState.locked) return;
 
         hazardState.elapsedSeconds += deltaTime;
-        const timeSinceStart = hazardState.elapsedSeconds - hazardState.initialDelaySeconds;
-        if (timeSinceStart < 0) {
-          hazardState.phase = "IDLE";
-          hazardState.phaseRemainingSeconds = 0;
-          return;
-        }
-
-        const cycleDuration = hazardState.warningSeconds +
-          hazardState.closedSeconds +
-          hazardState.recoverySeconds;
-        const cycleTime = timeSinceStart % cycleDuration;
-        if (cycleTime < hazardState.warningSeconds) {
-          hazardState.phase = "WARNING";
-          hazardState.phaseRemainingSeconds = hazardState.warningSeconds - cycleTime;
-        } else if (cycleTime < hazardState.warningSeconds + hazardState.closedSeconds) {
-          hazardState.phase = "CRUSHING";
-          hazardState.phaseRemainingSeconds =
-            hazardState.warningSeconds + hazardState.closedSeconds - cycleTime;
-        } else {
-          hazardState.phase = "IDLE";
-          hazardState.phaseRemainingSeconds = cycleDuration - cycleTime;
-        }
+        updateHazardFronts();
 
         const hazardBounds = getActiveHazardBounds();
         if (hazardBounds && hazardBounds.some(function (bounds) {
@@ -480,7 +539,7 @@
 
         context.fillStyle = "#8eabb9";
         context.font = "12px system-ui, sans-serif";
-        context.fillText("LEVEL 4  /  DUAL DEPTH GRADIENTS", 28, 56);
+        context.fillText("LEVEL 5  /  ABYSSAL MASTERY", 28, 56);
 
         context.textAlign = "right";
         context.fillStyle = gameState.current === GAME_STATES.LEVEL_CLEAR
@@ -547,8 +606,7 @@
         context.fillText("FLOOR FRICTION", 28, 89);
         const friction = CHAMBERS[gameState.selectedChamber].friction;
         const style = FRICTION_STYLES[friction];
-        const secondsUntilSwitch = frictionCycleState.intervalSeconds -
-          (frictionCycleState.elapsedSeconds % frictionCycleState.intervalSeconds);
+        const secondsUntilSwitch = getFrictionSecondsUntilSwitch();
         const hasManualOverride = friction !== frictionCycleState.currentFriction;
         context.fillStyle = style.color;
         context.beginPath();
@@ -557,11 +615,12 @@
         context.fillStyle = "#c1d3d9";
         context.font = "600 10px system-ui, sans-serif";
         const cycleLabel = gameState.current === GAME_STATES.PLAYING
-          ? friction + (hasManualOverride ? " · MANUAL · RESET IN " : " · SWITCH IN ") +
+          ? friction + (hasManualOverride ? " · MANUAL · RESET " : " · SWITCH ") +
             formatLedgerTime(secondsUntilSwitch)
           : gameState.current === GAME_STATES.MENU
-            ? friction + (hasManualOverride ? " · MANUAL · START RESETS" : " · EVERY ") +
-              (hasManualOverride ? "" : formatLedgerTime(frictionCycleState.intervalSeconds))
+            ? friction + (hasManualOverride
+              ? " · MANUAL · START RESETS"
+              : " · HIGH " + FRICTION_HIGH_SECONDS + "s / ZERO " + FRICTION_ZERO_SECONDS + "s")
             : friction + " · CYCLE PAUSED";
         context.fillText(
           cycleLabel,
@@ -586,13 +645,12 @@
           28,
           viewHeight - 27
         );
-        const cycleHint = "DRAG FRICTION TO SET ROOM · RESET " +
-          formatLedgerTime(frictionCycleState.intervalSeconds);
+        const cycleHint = "HIGH " + FRICTION_HIGH_SECONDS + "s · ZERO " +
+          FRICTION_ZERO_SECONDS + "s · MOMENTUM";
         context.fillText(
           viewWidth < 520
             ? cycleHint
-            : "HIGH SNAPS · ZERO GLIDES · MANUAL ROOM SHIFTS; ALL RESET EVERY " +
-              formatLedgerTime(frictionCycleState.intervalSeconds),
+            : "HIGH SNAPS · ZERO GLIDES · MANUAL SHIFTS RESET AT THE NEXT SWITCH",
           28,
           viewHeight - 13
         );
@@ -670,12 +728,17 @@
 
       function getActiveHazardBounds() {
         if (!DEPTH_HAZARDS_ENABLED ||
-            gameState.current !== GAME_STATES.PLAYING ||
-            hazardState.phase !== "CRUSHING") {
+            gameState.current !== GAME_STATES.PLAYING) {
           return [];
         }
 
-        return hazardState.chamberIndices.map(getChamberBounds);
+        return hazardState.fronts
+          .filter(function (front) {
+            return front.phase === "CRUSHING";
+          })
+          .map(function (front) {
+            return getChamberBounds(front.chamberIndex);
+          });
       }
 
       function clampRigPosition(centerX, centerY, bounds) {
@@ -983,20 +1046,36 @@
         if (!DEPTH_HAZARDS_ENABLED ||
             gameState.current !== GAME_STATES.PLAYING ||
             !hazardState.chamberIndices.includes(index)) return null;
-        return hazardState.phase === "WARNING" || hazardState.phase === "CRUSHING"
-          ? hazardState.phase
-          : null;
+        const fronts = hazardState.fronts.filter(function (front) {
+          return front.chamberIndex === index &&
+            (front.phase === "WARNING" || front.phase === "CRUSHING");
+        });
+        if (fronts.length === 0) return null;
+        const phase = fronts.some(function (front) {
+          return front.phase === "CRUSHING";
+        }) ? "CRUSHING" : "WARNING";
+        return {
+          phase,
+          phaseRemainingSeconds: Math.min.apply(null, fronts
+            .filter(function (front) {
+              return front.phase === phase;
+            })
+            .map(function (front) {
+              return front.phaseRemainingSeconds;
+            }))
+        };
       }
 
       function isChamberClosed(index) {
-        return getChamberHazardPhase(index) === "CRUSHING";
+        const hazard = getChamberHazardPhase(index);
+        return Boolean(hazard && hazard.phase === "CRUSHING");
       }
 
       function drawHazardOverlay(index, x, y, width, height) {
-        const phase = getChamberHazardPhase(index);
-        if (!phase) return;
+        const hazard = getChamberHazardPhase(index);
+        if (!hazard) return;
 
-        const warning = phase === "WARNING";
+        const warning = hazard.phase === "WARNING";
         context.save();
         context.beginPath();
         context.roundRect(x, y, width, height, 8);
@@ -1031,8 +1110,8 @@
           ? "700 7px system-ui, sans-serif"
           : "700 8px system-ui, sans-serif";
         const label = warning
-          ? "DUAL FRONT  " + hazardState.phaseRemainingSeconds.toFixed(1) + "s"
-          : "CENTRAL ROUTE CLOSED";
+          ? "DEPTH FRONT  " + hazard.phaseRemainingSeconds.toFixed(1) + "s"
+          : "ROUTE CLOSED";
         context.fillText(label, x + width / 2, y + height / 2, width - 12);
       }
 
