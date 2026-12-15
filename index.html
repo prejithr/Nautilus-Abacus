@@ -38,6 +38,7 @@
       const FRICTION_HIGH_SECONDS = 3;
       const FRICTION_ZERO_SECONDS = 7;
       const FRICTION_CYCLE_SECONDS = FRICTION_HIGH_SECONDS + FRICTION_ZERO_SECONDS;
+      const FRICTION_WARNING_SECONDS = 1.5;
       const HAZARD_INITIAL_DELAY_SECONDS = 3;
       const HAZARD_WARNING_SECONDS = 2;
       const HAZARD_CLOSED_SECONDS = 2;
@@ -216,7 +217,8 @@
           initialized: false
         },
         gameOverReason: null,
-        selectedChamber: 0
+        selectedChamber: 0,
+        visualTimeSeconds: 0
       };
       window.gameState = gameState;
 
@@ -292,6 +294,7 @@
       function update(deltaTime) {
         if (ledgerState.locked) return;
 
+        gameState.visualTimeSeconds += deltaTime;
         if (gameState.current === GAME_STATES.PLAYING) {
           updateFrictionCycle(deltaTime);
         }
@@ -419,6 +422,18 @@
         return cycleTime < FRICTION_HIGH_SECONDS
           ? FRICTION_HIGH_SECONDS - cycleTime
           : frictionCycleState.intervalSeconds - cycleTime;
+      }
+
+      function getFrictionTelegraph(index) {
+        if (gameState.current !== GAME_STATES.PLAYING) return null;
+        const secondsRemaining = getFrictionSecondsUntilSwitch();
+        if (secondsRemaining > FRICTION_WARNING_SECONDS) return null;
+
+        const nextFriction = frictionCycleState.currentFriction === "HIGH"
+          ? "ZERO"
+          : "HIGH";
+        if (CHAMBERS[index].friction === nextFriction) return null;
+        return { nextFriction, secondsRemaining };
       }
 
       function isLedgerSolved() {
@@ -719,11 +734,11 @@
           viewHeight - 27
         );
         const cycleHint = "HIGH " + FRICTION_HIGH_SECONDS + "s · ZERO " +
-          FRICTION_ZERO_SECONDS + "s · MOMENTUM";
+          FRICTION_ZERO_SECONDS + "s · PULSE = SHIFT / SURGE";
         context.fillText(
           viewWidth < 520
             ? cycleHint
-            : "HIGH SNAPS · ZERO GLIDES · MANUAL SHIFTS RESET AT THE NEXT SWITCH",
+            : "AMBER PULSE = FRICTION SHIFT / DEPTH SURGE",
           28,
           viewHeight - 13
         );
@@ -1009,6 +1024,7 @@
 
       function drawChamber(chamber, index, x, y, width, height) {
         const style = FRICTION_STYLES[chamber.friction];
+        const frictionTelegraph = getFrictionTelegraph(index);
         const radius = 8;
         const panel = context.createLinearGradient(x, y, x, y + height);
         panel.addColorStop(0, index % 2 === 0 ? "rgba(24, 55, 72, 0.91)" : "rgba(19, 48, 65, 0.91)");
@@ -1023,6 +1039,7 @@
           : chamber.active ? "rgba(121, 177, 188, 0.24)" : "rgba(111, 130, 143, 0.2)";
         context.lineWidth = index === gameState.selectedChamber ? 2 : 1;
         context.stroke();
+        drawFrictionTelegraph(index, x, y, width, height, frictionTelegraph);
 
         context.textAlign = "left";
         context.textBaseline = "middle";
@@ -1066,7 +1083,12 @@
         context.stroke();
 
         if (chamber.vent) {
-          drawVent(x + width * 0.72, y + height - 11, Math.min(1, height / 105));
+          drawVent(
+            x + width * 0.72,
+            y + height - 11,
+            Math.min(1, height / 105),
+            getVentRumbleStrength(index, frictionTelegraph)
+          );
         }
 
         drawAbacusRods(ABACUS_MODEL.nodes[index], x, y, width, height, chamber.active);
@@ -1074,6 +1096,52 @@
         if (gameState.playerRig.chamberIndex === index) {
           drawPlayerRig();
         }
+      }
+
+      function drawFrictionTelegraph(index, x, y, width, height, telegraph) {
+        if (!telegraph) return;
+
+        const pulse = 0.5 + 0.5 * Math.sin(gameState.visualTimeSeconds * 9);
+        const style = FRICTION_STYLES[telegraph.nextFriction];
+        context.save();
+        context.beginPath();
+        context.roundRect(x + 2, y + 2, width - 4, height - 4, 7);
+        context.fillStyle = style.color;
+        context.globalAlpha = 0.025 + pulse * 0.075;
+        context.fill();
+        context.globalAlpha = 0.2 + pulse * 0.5;
+        context.strokeStyle = style.color;
+        context.lineWidth = 1 + pulse * 1.5;
+        context.stroke();
+        context.globalAlpha = 1;
+        context.textAlign = "right";
+        context.textBaseline = "middle";
+        context.fillStyle = style.color;
+        context.font = "700 7px system-ui, sans-serif";
+        context.fillText(
+          "SHIFT " + telegraph.secondsRemaining.toFixed(1) + "s",
+          x + width - 8,
+          y + 35,
+          Math.max(28, width - 108)
+        );
+        context.restore();
+      }
+
+      function getVentRumbleStrength(index, frictionTelegraph) {
+        if (gameState.current !== GAME_STATES.PLAYING) return 0;
+        let strength = frictionTelegraph ? 0.65 : 0;
+        const warningFronts = hazardState.fronts.filter(function (front) {
+          return front.phase === "WARNING";
+        });
+        if (warningFronts.length > 0) {
+          strength = Math.max(strength, 0.55);
+          if (warningFronts.some(function (front) {
+            return front.chamberIndex === index;
+          })) {
+            strength = 1;
+          }
+        }
+        return strength;
       }
 
       function drawFrictionBadge(chamber, style, x, y) {
@@ -1168,12 +1236,13 @@
         if (!hazard) return;
 
         const warning = hazard.phase === "WARNING";
+        const pulse = 0.5 + 0.5 * Math.sin(gameState.visualTimeSeconds * 9);
         context.save();
         context.beginPath();
         context.roundRect(x, y, width, height, 8);
         context.clip();
         context.fillStyle = warning
-          ? "rgba(255, 171, 75, 0.11)"
+          ? "rgba(255, 171, 75, " + (0.045 + pulse * 0.11) + ")"
           : "rgba(174, 48, 57, 0.52)";
         context.fillRect(x, y, width, height);
 
@@ -1189,8 +1258,10 @@
         }
         context.restore();
 
-        context.strokeStyle = warning ? "#ffc16b" : "#ff746e";
-        context.lineWidth = 2;
+        context.strokeStyle = warning
+          ? pulse > 0.72 ? "#ffe0a6" : "#ffc16b"
+          : "#ff746e";
+        context.lineWidth = warning ? 1 + pulse * 1.5 : 2;
         context.beginPath();
         context.roundRect(x, y, width, height, 8);
         context.stroke();
@@ -1492,13 +1563,19 @@
         activePointerId = null;
       }
 
-      function drawVent(x, floorY, scale) {
+      function drawVent(x, floorY, scale, rumbleStrength) {
+        const rumble = Math.max(0, Math.min(1, rumbleStrength || 0));
+        const rumblePhase = gameState.visualTimeSeconds * 34;
+        const pulse = 0.5 + 0.5 * Math.sin(rumblePhase);
         context.save();
-        context.translate(x, floorY);
+        context.translate(
+          x + Math.sin(rumblePhase) * 2.4 * rumble,
+          floorY + Math.cos(rumblePhase * 0.8) * 1.2 * rumble
+        );
         context.scale(scale, scale);
 
-        const plume = context.createRadialGradient(0, -30, 2, 0, -30, 22);
-        plume.addColorStop(0, "rgba(101, 238, 216, 0.45)");
+        const plume = context.createRadialGradient(0, -30, 2, 0, -30, 22 + pulse * rumble * 5);
+        plume.addColorStop(0, "rgba(101, 238, 216, " + (0.42 + pulse * rumble * 0.24) + ")");
         plume.addColorStop(1, "rgba(101, 238, 216, 0)");
         context.fillStyle = plume;
         context.fillRect(-22, -52, 44, 44);
@@ -1527,6 +1604,13 @@
         context.arc(-4, -26, 2, 0, Math.PI * 2);
         context.arc(7, -39, 1.5, 0, Math.PI * 2);
         context.fill();
+        if (rumble > 0) {
+          context.strokeStyle = "rgba(255, 193, 107, " + (0.12 + pulse * rumble * 0.38) + ")";
+          context.lineWidth = 1.5;
+          context.beginPath();
+          context.ellipse(0, -1, 9 + pulse * rumble * 9, 2 + pulse * rumble * 2, 0, 0, Math.PI * 2);
+          context.stroke();
+        }
         context.restore();
       }
 
