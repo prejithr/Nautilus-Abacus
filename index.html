@@ -26,7 +26,7 @@
     </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="Level 1, a two-node abacus puzzle. Use arrow keys or WASD to move between chambers, or click and drag the rig. Space or Enter starts the 120-second ledger and toggles a chamber during play. Drag weighted abacus beads to match each place-value target. High friction is fixed and crushing depth hazards are disabled."></canvas>
+    <canvas id="game-canvas" aria-label="Level 2, a three-node abacus puzzle. Use arrow keys or WASD to move between chambers, or click and drag the rig. Space or Enter starts the 120-second ledger and toggles a chamber during play. Drag weighted abacus beads to match each place-value target. All rooms switch between high and zero friction every 90 seconds. Depth hazards are disabled."></canvas>
     <script>
       "use strict";
 
@@ -34,7 +34,8 @@
       const MAX_FRAME_DELTA = 0.25;
       const LEDGER_DURATION_SECONDS = 120;
       const DEPTH_HAZARDS_ENABLED = false;
-      const FRICTION_IS_STATIC = true;
+      const FRICTION_MANUAL_CONTROL_ENABLED = false;
+      const FRICTION_CYCLE_SECONDS = 90;
       const HAZARD_INITIAL_DELAY_SECONDS = 8;
       const HAZARD_WARNING_SECONDS = 2;
       const HAZARD_CLOSED_SECONDS = 2;
@@ -51,7 +52,8 @@
       });
       const CHAMBERS = [
         { name: "NORTH SHELF", friction: "HIGH", vent: false, active: true },
-        { name: "BLACK SMOKER", friction: "HIGH", vent: true, active: true }
+        { name: "BLACK SMOKER", friction: "HIGH", vent: true, active: true },
+        { name: "VENT FIELD", friction: "HIGH", vent: true, active: true }
       ];
       const ABACUS_COLUMNS = Object.freeze([
         { id: "ones", label: "ONES", placeValue: 1, targetSum: 10 },
@@ -59,7 +61,7 @@
         { id: "hundreds", label: "HUNDREDS", placeValue: 100, targetSum: 1000 },
         { id: "thousands", label: "THOUSANDS", placeValue: 1000, targetSum: 10000 }
       ]);
-      const STARTING_DIGITS = [1, 2];
+      const STARTING_DIGITS = [1, 2, 3];
 
       function recalculateAbacusSums(abacus) {
         const sums = Object.fromEntries(ABACUS_COLUMNS.map(column => [column.id, 0]));
@@ -165,6 +167,11 @@
         column: -1,
         direction: 1
       };
+      const frictionCycleState = {
+        elapsedSeconds: 0,
+        intervalSeconds: FRICTION_CYCLE_SECONDS,
+        currentFriction: "HIGH"
+      };
       const ledgerState = {
         durationSeconds: LEDGER_DURATION_SECONDS,
         remainingSeconds: LEDGER_DURATION_SECONDS,
@@ -178,6 +185,7 @@
         abacus: ABACUS_MODEL,
         ledger: ledgerState,
         hazard: hazardState,
+        frictionCycle: frictionCycleState,
         playerRig: {
           x: 0,
           y: 0,
@@ -266,6 +274,10 @@
       function update(deltaTime) {
         if (ledgerState.locked) return;
 
+        if (gameState.current === GAME_STATES.PLAYING) {
+          updateFrictionCycle(deltaTime);
+        }
+
         for (const node of ABACUS_MODEL.nodes) {
           const friction = CHAMBERS[node.chamberIndex].friction;
           for (const rod of node.rods) {
@@ -311,6 +323,19 @@
         updateLedger(deltaTime);
         if (gameState.current === GAME_STATES.PLAYING && DEPTH_HAZARDS_ENABLED) {
           updateHazard(deltaTime);
+        }
+      }
+
+      function updateFrictionCycle(deltaTime) {
+        if (ledgerState.locked) return;
+
+        frictionCycleState.elapsedSeconds += deltaTime;
+        const cycleIndex = Math.floor(
+          frictionCycleState.elapsedSeconds / frictionCycleState.intervalSeconds
+        );
+        const friction = cycleIndex % 2 === 0 ? "HIGH" : "ZERO";
+        if (friction !== frictionCycleState.currentFriction) {
+          setSharedFriction(friction);
         }
       }
 
@@ -454,7 +479,7 @@
 
         context.fillStyle = "#8eabb9";
         context.font = "12px system-ui, sans-serif";
-        context.fillText("LEVEL 1  /  TWO-NODE ABACUS", 28, 56);
+        context.fillText("LEVEL 2  /  THREE-NODE ABACUS", 28, 56);
 
         context.textAlign = "right";
         context.fillStyle = gameState.current === GAME_STATES.LEVEL_CLEAR
@@ -519,13 +544,26 @@
         context.fillStyle = "#89a5b2";
         context.font = "600 10px system-ui, sans-serif";
         context.fillText("FLOOR FRICTION", 28, 89);
-        context.fillStyle = FRICTION_STYLES.HIGH.color;
+        const friction = frictionCycleState.currentFriction;
+        const style = FRICTION_STYLES[friction];
+        const secondsUntilSwitch = frictionCycleState.intervalSeconds -
+          (frictionCycleState.elapsedSeconds % frictionCycleState.intervalSeconds);
+        context.fillStyle = style.color;
         context.beginPath();
         context.arc(132, 89, 4, 0, Math.PI * 2);
         context.fill();
         context.fillStyle = "#c1d3d9";
         context.font = "600 10px system-ui, sans-serif";
-        context.fillText("HIGH · FIXED", 141, 89);
+        const cycleLabel = gameState.current === GAME_STATES.PLAYING
+          ? friction + " · SWITCH IN " + formatLedgerTime(secondsUntilSwitch)
+          : gameState.current === GAME_STATES.MENU
+            ? friction + " · EVERY " + formatLedgerTime(frictionCycleState.intervalSeconds)
+            : friction + " · CYCLE PAUSED";
+        context.fillText(
+          cycleLabel,
+          141,
+          89
+        );
 
         context.textAlign = "left";
         context.fillStyle = "#7895a2";
@@ -544,10 +582,13 @@
           28,
           viewHeight - 27
         );
+        const cycleHint = "HIGH SNAPS · ZERO GLIDES · SHARED CYCLE " +
+          formatLedgerTime(frictionCycleState.intervalSeconds);
         context.fillText(
           viewWidth < 520
-            ? "HIGH FRICTION IS FIXED  ·  MATCH EACH TARGET"
-            : "HIGH FRICTION IS FIXED  ·  MATCH EACH PLACE-VALUE TARGET",
+            ? cycleHint
+            : "HIGH SNAPS · ZERO GLIDES · ALL ROOMS SWITCH EVERY " +
+              formatLedgerTime(frictionCycleState.intervalSeconds),
           28,
           viewHeight - 13
         );
@@ -1092,6 +1133,14 @@
         }
       }
 
+      function setSharedFriction(friction) {
+        frictionCycleState.currentFriction = friction;
+        CHAMBERS.forEach(function (chamber, index) {
+          chamber.friction = friction;
+          applyRoomFriction(index);
+        });
+      }
+
       function findAbacusCounterAt(room, point) {
         const node = ABACUS_MODEL.nodes[room.index];
         for (let rodIndex = 0; rodIndex < node.rods.length; rodIndex += 1) {
@@ -1130,7 +1179,7 @@
       }
 
       function setChamberFriction(index, pointerX, roomX, roomWidth) {
-        if (FRICTION_IS_STATIC) return;
+        if (!FRICTION_MANUAL_CONTROL_ENABLED) return;
         const meterX = roomX + 10;
         const meterWidth = Math.min(66, roomWidth - 36);
         const position = Math.max(0, Math.min(1, (pointerX - meterX) / meterWidth));
@@ -1181,6 +1230,8 @@
             hazardState.phaseRemainingSeconds = 0;
             hazardState.column = -1;
             hazardState.direction = 1;
+            frictionCycleState.elapsedSeconds = 0;
+            setSharedFriction("HIGH");
             gameState.gameOverReason = null;
             gameState.current = GAME_STATES.PLAYING;
           } else if (gameState.current === GAME_STATES.PLAYING) {
@@ -1208,7 +1259,7 @@
         if (Math.abs(point.y - beadY) <= 12 &&
             point.x >= sliderLeft - 8 &&
             point.x <= sliderLeft + sliderWidth + 8) {
-          if (FRICTION_IS_STATIC) return;
+          if (!FRICTION_MANUAL_CONTROL_ENABLED) return;
           draggedChamber = room.index;
           activePointerId = event.pointerId;
           canvas.setPointerCapture(event.pointerId);
