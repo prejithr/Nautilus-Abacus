@@ -26,13 +26,15 @@
     </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="Abyssal trench chamber map. Use arrow keys or WASD to move the rig between rooms, or click and drag the rig within a chamber. Space or Enter starts the 60-second ledger from the menu and toggles a room during play. Drag the friction bead to change friction or weighted abacus beads to adjust ballast. Zero-friction beads slide to a boundary or another bead; high-friction beads snap to slots. During play, leave the amber depth warning before that chamber column closes."></canvas>
+    <canvas id="game-canvas" aria-label="Level 1, a two-node abacus puzzle. Use arrow keys or WASD to move between chambers, or click and drag the rig. Space or Enter starts the 120-second ledger and toggles a chamber during play. Drag weighted abacus beads to match each place-value target. High friction is fixed and crushing depth hazards are disabled."></canvas>
     <script>
       "use strict";
 
       const FIXED_DELTA = 1 / 60;
       const MAX_FRAME_DELTA = 0.25;
-      const LEDGER_DURATION_SECONDS = 60;
+      const LEDGER_DURATION_SECONDS = 120;
+      const DEPTH_HAZARDS_ENABLED = false;
+      const FRICTION_IS_STATIC = true;
       const HAZARD_INITIAL_DELAY_SECONDS = 8;
       const HAZARD_WARNING_SECONDS = 2;
       const HAZARD_CLOSED_SECONDS = 2;
@@ -49,25 +51,15 @@
       });
       const CHAMBERS = [
         { name: "NORTH SHELF", friction: "HIGH", vent: false, active: true },
-        { name: "BLACK SMOKER", friction: "ZERO", vent: true, active: true },
-        { name: "VENT FIELD", friction: "HIGH", vent: true, active: true },
-        { name: "EAST RIFT", friction: "ZERO", vent: false, active: true },
-        { name: "SILT BASIN", friction: "HIGH", vent: false, active: true },
-        { name: "OLD CALDERA", friction: "ZERO", vent: true, active: true },
-        { name: "MIDNIGHT WALL", friction: "HIGH", vent: false, active: true },
-        { name: "BRINE POOL", friction: "ZERO", vent: true, active: true },
-        { name: "WESTERN LEDGE", friction: "HIGH", vent: false, active: true },
-        { name: "ASH GARDEN", friction: "ZERO", vent: true, active: true },
-        { name: "THE NARROWS", friction: "HIGH", vent: false, active: true },
-        { name: "TRENCH FLOOR", friction: "ZERO", vent: true, active: true }
+        { name: "BLACK SMOKER", friction: "HIGH", vent: true, active: true }
       ];
       const ABACUS_COLUMNS = Object.freeze([
-        { id: "ones", label: "ONES", placeValue: 1, targetSum: 64 },
-        { id: "tens", label: "TENS", placeValue: 10, targetSum: 640 },
-        { id: "hundreds", label: "HUNDREDS", placeValue: 100, targetSum: 6400 },
-        { id: "thousands", label: "THOUSANDS", placeValue: 1000, targetSum: 64000 }
+        { id: "ones", label: "ONES", placeValue: 1, targetSum: 10 },
+        { id: "tens", label: "TENS", placeValue: 10, targetSum: 100 },
+        { id: "hundreds", label: "HUNDREDS", placeValue: 100, targetSum: 1000 },
+        { id: "thousands", label: "THOUSANDS", placeValue: 1000, targetSum: 10000 }
       ]);
-      const STARTING_DIGITS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2];
+      const STARTING_DIGITS = [1, 2];
 
       function recalculateAbacusSums(abacus) {
         const sums = Object.fromEntries(ABACUS_COLUMNS.map(column => [column.id, 0]));
@@ -317,7 +309,7 @@
         resolvePlayerRigBeadCollisions();
 
         updateLedger(deltaTime);
-        if (gameState.current === GAME_STATES.PLAYING) {
+        if (gameState.current === GAME_STATES.PLAYING && DEPTH_HAZARDS_ENABLED) {
           updateHazard(deltaTime);
         }
       }
@@ -364,7 +356,9 @@
       }
 
       function updateHazard(deltaTime) {
-        if (gameState.current !== GAME_STATES.PLAYING || ledgerState.locked) return;
+        if (!DEPTH_HAZARDS_ENABLED ||
+            gameState.current !== GAME_STATES.PLAYING ||
+            ledgerState.locked) return;
 
         hazardState.elapsedSeconds += deltaTime;
         const timeSinceStart = hazardState.elapsedSeconds - hazardState.initialDelaySeconds;
@@ -460,7 +454,7 @@
 
         context.fillStyle = "#8eabb9";
         context.font = "12px system-ui, sans-serif";
-        context.fillText("HYDROTHERMAL VENT ZONE  /  CHAMBER MAP", 28, 56);
+        context.fillText("LEVEL 1  /  TWO-NODE ABACUS", 28, 56);
 
         context.textAlign = "right";
         context.fillStyle = gameState.current === GAME_STATES.LEVEL_CLEAR
@@ -525,24 +519,13 @@
         context.fillStyle = "#89a5b2";
         context.font = "600 10px system-ui, sans-serif";
         context.fillText("FLOOR FRICTION", 28, 89);
-
-        const entries = [
-          { key: "ZERO", text: "ZERO" },
-          { key: "MEDIUM", text: "MEDIUM" },
-          { key: "HIGH", text: "HIGH" }
-        ];
-        let x = 132;
-        for (const entry of entries) {
-          const style = FRICTION_STYLES[entry.key];
-          context.fillStyle = style.color;
-          context.beginPath();
-          context.arc(x, 89, 4, 0, Math.PI * 2);
-          context.fill();
-          context.fillStyle = "#c1d3d9";
-          context.font = "600 10px system-ui, sans-serif";
-          context.fillText(entry.text, x + 9, 89);
-          x += 87;
-        }
+        context.fillStyle = FRICTION_STYLES.HIGH.color;
+        context.beginPath();
+        context.arc(132, 89, 4, 0, Math.PI * 2);
+        context.fill();
+        context.fillStyle = "#c1d3d9";
+        context.font = "600 10px system-ui, sans-serif";
+        context.fillText("HIGH · FIXED", 141, 89);
 
         context.textAlign = "left";
         context.fillStyle = "#7895a2";
@@ -563,24 +546,30 @@
         );
         context.fillText(
           viewWidth < 520
-            ? "ZERO GLIDES  ·  HIGH SNAPS  ·  EXIT AMBER WARNING"
-            : "ZERO GLIDES; HIGH SNAPS. LEAVE THE AMBER DEPTH WARNING BEFORE IT CLOSES.",
+            ? "HIGH FRICTION IS FIXED  ·  MATCH EACH TARGET"
+            : "HIGH FRICTION IS FIXED  ·  MATCH EACH PLACE-VALUE TARGET",
           28,
           viewHeight - 13
         );
       }
 
       function getGridLayout() {
-        const columns = viewWidth < 520 ? 3 : 4;
+        const columns = Math.min(CHAMBERS.length, viewWidth < 520 ? 2 : 4);
         const rows = Math.ceil(CHAMBERS.length / columns);
         const margin = 24;
         const gap = 8;
-        const top = 116;
+        const topMargin = 116;
         const bottom = 44;
         const gridWidth = Math.max(0, viewWidth - margin * 2);
-        const gridHeight = Math.max(0, viewHeight - top - bottom);
+        const gridHeight = Math.max(0, viewHeight - topMargin - bottom);
         const roomWidth = (gridWidth - gap * (columns - 1)) / columns;
-        const roomHeight = (gridHeight - gap * (rows - 1)) / rows;
+        const availableRoomHeight = (gridHeight - gap * (rows - 1)) / rows;
+        const roomHeight = rows === 1
+          ? Math.min(availableRoomHeight, viewHeight * 0.62)
+          : availableRoomHeight;
+        const top = rows === 1
+          ? topMargin + (gridHeight - roomHeight) / 2
+          : topMargin;
         return { columns, rows, margin, gap, top, roomWidth, roomHeight };
       }
 
@@ -635,7 +624,8 @@
       }
 
       function getActiveHazardBounds() {
-        if (gameState.current !== GAME_STATES.PLAYING ||
+        if (!DEPTH_HAZARDS_ENABLED ||
+            gameState.current !== GAME_STATES.PLAYING ||
             hazardState.phase !== "CRUSHING" ||
             hazardState.column < 0) {
           return null;
@@ -953,7 +943,9 @@
       }
 
       function getChamberHazardPhase(index) {
-        if (gameState.current !== GAME_STATES.PLAYING || hazardState.column < 0) return null;
+        if (!DEPTH_HAZARDS_ENABLED ||
+            gameState.current !== GAME_STATES.PLAYING ||
+            hazardState.column < 0) return null;
         if (index % getGridLayout().columns !== hazardState.column) return null;
         return hazardState.phase === "WARNING" || hazardState.phase === "CRUSHING"
           ? hazardState.phase
@@ -1138,6 +1130,7 @@
       }
 
       function setChamberFriction(index, pointerX, roomX, roomWidth) {
+        if (FRICTION_IS_STATIC) return;
         const meterX = roomX + 10;
         const meterWidth = Math.min(66, roomWidth - 36);
         const position = Math.max(0, Math.min(1, (pointerX - meterX) / meterWidth));
@@ -1215,6 +1208,7 @@
         if (Math.abs(point.y - beadY) <= 12 &&
             point.x >= sliderLeft - 8 &&
             point.x <= sliderLeft + sliderWidth + 8) {
+          if (FRICTION_IS_STATIC) return;
           draggedChamber = room.index;
           activePointerId = event.pointerId;
           canvas.setPointerCapture(event.pointerId);
