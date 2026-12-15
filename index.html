@@ -1101,13 +1101,14 @@
           return [];
         }
 
-        return hazardState.fronts
+        const crushingChambers = new Set(hazardState.fronts
           .filter(function (front) {
             return front.phase === "CRUSHING";
           })
           .map(function (front) {
-            return getChamberBounds(front.chamberIndex);
-          });
+            return front.chamberIndex;
+          }));
+        return Array.from(crushingChambers, getChamberBounds);
       }
 
       function clampRigPosition(centerX, centerY, bounds) {
